@@ -11,6 +11,8 @@
 - Fixed Codex provider action buttons so Traditional-Chinese labels stay horizontal instead of collapsing to one character per line; the rebuilt EXE is labelled `GUI-r3`.
 - Added explicit outbound/upstream response lifecycle logs with request IDs, model, stream mode, status, and latency while keeping prompts and credentials out of the log.
 - Streaming generation now opens a native Chat Completions SSE response immediately, forwards Codex lifecycle events as no-op chunks, and sends an 8-second heartbeat while a reasoning model is thinking; the initial upstream wait now permits up to 10 minutes. The rebuilt EXE is labelled `GUI-r4`.
+- Streaming now sends a 100 ms no-op SSE heartbeat only while Codex is thinking, and forwards the first real text delta immediately in the same event-loop turn; the rebuilt EXE is labelled `GUI-r6`.
+- GUI-r6 recognises `SillyTavern Launcher GUI\\data\\sillytavern\\<version>` installations, keeps Node output in UTF-8, and automatically relaunches with a UAC prompt when a selected Program Files target needs write access.
 - Fixed the GUI **安裝／更新** path: when `plugins/codex-oauth` already exists, both preview and update now automatically use `--force`; the update creates a rollback backup first and the button changes to **更新外掛**. The rebuilt EXE is labelled `GUI-r5`.
 - The stable `...-GUI.exe` filename now mirrors the newest rebuilt GUI so an older generic EXE is not selected accidentally.
 - If the stable GUI filename is currently open in Windows, packaging now completes with the new revisioned EXE and a clear notice instead of failing the whole build.

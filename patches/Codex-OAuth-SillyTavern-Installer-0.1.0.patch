@@ -287,10 +287,10 @@ index 0000000..700aaff
 +exit $LASTEXITCODE
 diff --git a/installer-gui/CodexOAuthGuiInstaller.cs b/installer-gui/CodexOAuthGuiInstaller.cs
 new file mode 100644
-index 0000000..d45374c
+index 0000000..1425607
 --- /dev/null
 +++ b/installer-gui/CodexOAuthGuiInstaller.cs
-@@ -0,0 +1,788 @@
+@@ -0,0 +1,975 @@
 +﻿using System;
 +using System.Collections.Generic;
 +using System.Diagnostics;
@@ -298,6 +298,7 @@ index 0000000..d45374c
 +using System.IO;
 +using System.IO.Compression;
 +using System.Reflection;
++using System.Security.Principal;
 +using System.Text;
 +using System.Threading;
 +using System.Windows.Forms;
@@ -310,6 +311,22 @@ index 0000000..d45374c
 +        Install,
 +        Rollback,
 +        Uninstall,
++    }
++
++    internal sealed class PendingOperation
++    {
++        public readonly InstallerOperation Operation;
++        public readonly string Target;
++        public readonly bool Force;
++        public readonly bool NoBuild;
++
++        public PendingOperation(InstallerOperation operation, string target, bool force, bool noBuild)
++        {
++            Operation = operation;
++            Target = target;
++            Force = force;
++            NoBuild = noBuild;
++        }
 +    }
 +
 +    internal sealed class InstallerForm : Form
@@ -328,6 +345,7 @@ index 0000000..d45374c
 +        private readonly Button closeButton;
 +        private readonly RichTextBox logTextBox;
 +        private readonly Label statusLabel;
++        private readonly PendingOperation pendingOperation;
 +
 +        private string extractionDirectory;
 +        private string installerScript;
@@ -345,13 +363,15 @@ index 0000000..d45374c
 +                return;
 +            }
 +
++            PendingOperation pending;
 +            Application.EnableVisualStyles();
 +            Application.SetCompatibleTextRenderingDefault(false);
-+            Application.Run(new InstallerForm());
++            Application.Run(TryParseElevatedOperation(args, out pending) ? new InstallerForm(pending) : new InstallerForm());
 +        }
 +
-+        public InstallerForm()
++        public InstallerForm(PendingOperation pendingOperation = null)
 +        {
++            this.pendingOperation = pendingOperation;
 +            Text = "Codex（ChatGPT）OAuth 安裝器";
 +            StartPosition = FormStartPosition.CenterScreen;
 +            MinimumSize = new Size(760, 500);
@@ -524,7 +544,20 @@ index 0000000..d45374c
 +                AppendLog("已成功解壓內嵌安裝內容。");
 +                AppendLog("新安裝會在帳號可用時優先選擇 gpt-5.6-luna。");
 +                RefreshInstallMode();
-+                FindTargetsAsync();
++                if (this.pendingOperation != null)
++                {
++                    isApplyingDetectedTarget = true;
++                    targetTextBox.Text = this.pendingOperation.Target;
++                    isApplyingDetectedTarget = false;
++                    forceCheckBox.Checked = this.pendingOperation.Force;
++                    buildFrontendCheckBox.Checked = !this.pendingOperation.NoBuild;
++                    AppendLog("已使用系統管理員權限重新啟動，將繼續原本的操作。");
++                    BeginInvoke(new Action(delegate { StartOperation(this.pendingOperation.Operation); }));
++                }
++                else
++                {
++                    FindTargetsAsync();
++                }
 +            }
 +            catch (Exception error)
 +            {
@@ -633,6 +666,16 @@ index 0000000..d45374c
 +                return;
 +            }
 +
++            if (operation != InstallerOperation.Preview && RequiresElevation(target) && !IsProcessElevated())
++            {
++                AppendLog("目標位於受保護的系統資料夾；正在要求系統管理員權限以完成安裝。");
++                if (RelaunchElevated(operation, target, forceCheckBox.Checked, !buildFrontendCheckBox.Checked))
++                {
++                    Close();
++                }
++                return;
++            }
++
 +            if (operation == InstallerOperation.Uninstall)
 +            {
 +                DialogResult confirmation = MessageBox.Show(
@@ -681,6 +724,8 @@ index 0000000..d45374c
 +            startInfo.CreateNoWindow = true;
 +            startInfo.RedirectStandardOutput = true;
 +            startInfo.RedirectStandardError = true;
++            startInfo.StandardOutputEncoding = Encoding.UTF8;
++            startInfo.StandardErrorEncoding = Encoding.UTF8;
 +
 +            try
 +            {
@@ -854,6 +899,116 @@ index 0000000..d45374c
 +            return arguments;
 +        }
 +
++        private static List<string> BuildElevatedLaunchArguments(
++            InstallerOperation operation,
++            string target,
++            bool forceRequested,
++            bool noBuild)
++        {
++            var arguments = new List<string>();
++            arguments.Add("--elevated-operation");
++            arguments.Add(operation.ToString());
++            arguments.Add("--target");
++            arguments.Add(target);
++            if (forceRequested) arguments.Add("--force");
++            if (noBuild) arguments.Add("--no-build");
++            return arguments;
++        }
++
++        private static bool TryParseElevatedOperation(string[] args, out PendingOperation pending)
++        {
++            pending = null;
++            if (args == null || args.Length == 0) return false;
++            InstallerOperation operation = InstallerOperation.Install;
++            bool operationProvided = false;
++            string target = null;
++            bool force = false;
++            bool noBuild = false;
++            for (int index = 0; index < args.Length; index++)
++            {
++                string argument = args[index];
++                if (string.Equals(argument, "--elevated-operation", StringComparison.OrdinalIgnoreCase))
++                {
++                    if (++index >= args.Length || !Enum.TryParse(args[index], true, out operation)) return false;
++                    operationProvided = true;
++                }
++                else if (string.Equals(argument, "--target", StringComparison.OrdinalIgnoreCase))
++                {
++                    if (++index >= args.Length) return false;
++                    target = args[index];
++                }
++                else if (string.Equals(argument, "--force", StringComparison.OrdinalIgnoreCase))
++                {
++                    force = true;
++                }
++                else if (string.Equals(argument, "--no-build", StringComparison.OrdinalIgnoreCase))
++                {
++                    noBuild = true;
++                }
++                else
++                {
++                    return false;
++                }
++            }
++            if (!operationProvided || string.IsNullOrWhiteSpace(target)) return false;
++            pending = new PendingOperation(operation, target, force, noBuild);
++            return true;
++        }
++
++        private bool RelaunchElevated(InstallerOperation operation, string target, bool forceRequested, bool noBuild)
++        {
++            try
++            {
++                string executable = Assembly.GetExecutingAssembly().Location;
++                var startInfo = new ProcessStartInfo();
++                startInfo.FileName = executable;
++                startInfo.Arguments = BuildArgumentString(BuildElevatedLaunchArguments(operation, target, forceRequested, noBuild));
++                startInfo.WorkingDirectory = Path.GetDirectoryName(executable);
++                startInfo.UseShellExecute = true;
++                startInfo.Verb = "runas";
++                Process.Start(startInfo);
++                return true;
++            }
++            catch (Exception error)
++            {
++                AppendLog("無法取得系統管理員權限：" + error.Message);
++                AppendLog("請在 Windows 的 UAC 提示中選擇「是」，然後安裝器會自動繼續。");
++                return false;
++            }
++        }
++
++        private static bool IsProcessElevated()
++        {
++            using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
++            {
++                var principal = new WindowsPrincipal(identity);
++                return principal.IsInRole(WindowsBuiltInRole.Administrator);
++            }
++        }
++
++        private static bool RequiresElevation(string target)
++        {
++            return IsPathInside(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), target)
++                || IsPathInside(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), target)
++                || IsPathInside(Environment.GetFolderPath(Environment.SpecialFolder.Windows), target);
++        }
++
++        private static bool IsPathInside(string parent, string candidate)
++        {
++            if (string.IsNullOrWhiteSpace(parent) || string.IsNullOrWhiteSpace(candidate)) return false;
++            try
++            {
++                string normalizedParent = Path.GetFullPath(parent).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
++                string normalizedCandidate = Path.GetFullPath(candidate).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
++                if (string.Equals(normalizedParent, normalizedCandidate, StringComparison.OrdinalIgnoreCase)) return true;
++                return normalizedCandidate.StartsWith(normalizedParent + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
++            }
++            catch (ArgumentException)
++            {
++                return false;
++            }
++        }
++
 +        private static bool HasInstalledProvider(string target)
 +        {
 +            if (string.IsNullOrWhiteSpace(target) || !Directory.Exists(target)) return false;
@@ -887,6 +1042,7 @@ index 0000000..d45374c
 +            {
 +                AddSillyTavernTarget(parent, targets, seen);
 +                AddDirectChildTargets(parent, targets, seen);
++                AddLauncherTargets(parent, targets, seen);
 +            }
 +
 +            var driveRoots = new List<string>();
@@ -903,6 +1059,7 @@ index 0000000..d45374c
 +            {
 +                AddSillyTavernTarget(root, targets, seen);
 +                AddDirectChildTargets(root, targets, seen);
++                AddLauncherTargets(root, targets, seen);
 +            }
 +            targets.Sort(CompareSillyTavernTargets);
 +            return targets;
@@ -955,6 +1112,32 @@ index 0000000..d45374c
 +            try
 +            {
 +                foreach (string child in Directory.GetDirectories(parent)) AddSillyTavernTarget(child, targets, seen);
++            }
++            catch (UnauthorizedAccessException)
++            {
++            }
++            catch (IOException)
++            {
++            }
++        }
++
++        // The Windows Launcher keeps versioned SillyTavern installations below
++        // "SillyTavern Launcher GUI\\data\\sillytavern\\<version>". A one-level
++        // search of Program Files cannot reach that real server root.
++        private static void AddLauncherTargets(string parent, List<string> targets, HashSet<string> seen)
++        {
++            if (string.IsNullOrEmpty(parent) || !Directory.Exists(parent)) return;
++            try
++            {
++                foreach (string child in Directory.GetDirectories(parent))
++                {
++                    string name = Path.GetFileName(child);
++                    if (name.IndexOf("sillytavern", StringComparison.OrdinalIgnoreCase) < 0
++                        || name.IndexOf("launcher", StringComparison.OrdinalIgnoreCase) < 0) continue;
++                    string versionsRoot = Path.Combine(child, "data", "sillytavern");
++                    AddSillyTavernTarget(versionsRoot, targets, seen);
++                    AddDirectChildTargets(versionsRoot, targets, seen);
++                }
 +            }
 +            catch (UnauthorizedAccessException)
 +            {
@@ -1054,6 +1237,10 @@ index 0000000..d45374c
 +                List<string> updateInstall = BuildOperationArguments(InstallerOperation.Install, "C:\\fixture", false, false, true);
 +                if (!updatePreview.Contains("--force") || !updatePreview.Contains("--dry-run")) return 1;
 +                if (!updateInstall.Contains("--force") || updateInstall.Contains("--dry-run")) return 1;
++                List<string> elevatedArguments = BuildElevatedLaunchArguments(InstallerOperation.Install, "C:\\Program Files\\fixture", true, false);
++                PendingOperation resumed;
++                if (!TryParseElevatedOperation(elevatedArguments.ToArray(), out resumed)) return 1;
++                if (resumed.Operation != InstallerOperation.Install || resumed.Target != "C:\\Program Files\\fixture" || !resumed.Force || resumed.NoBuild) return 1;
 +                return 0;
 +            }
 +            catch
@@ -1081,10 +1268,10 @@ index 0000000..d45374c
 +}
 diff --git a/plugins/codex-oauth/CHANGELOG.md b/plugins/codex-oauth/CHANGELOG.md
 new file mode 100644
-index 0000000..e4117ff
+index 0000000..78ef769
 --- /dev/null
 +++ b/plugins/codex-oauth/CHANGELOG.md
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,31 @@
 +# Changelog
 +
 +## Unreleased
@@ -1098,6 +1285,8 @@ index 0000000..e4117ff
 +- Fixed Codex provider action buttons so Traditional-Chinese labels stay horizontal instead of collapsing to one character per line; the rebuilt EXE is labelled `GUI-r3`.
 +- Added explicit outbound/upstream response lifecycle logs with request IDs, model, stream mode, status, and latency while keeping prompts and credentials out of the log.
 +- Streaming generation now opens a native Chat Completions SSE response immediately, forwards Codex lifecycle events as no-op chunks, and sends an 8-second heartbeat while a reasoning model is thinking; the initial upstream wait now permits up to 10 minutes. The rebuilt EXE is labelled `GUI-r4`.
++- Streaming now sends a 100 ms no-op SSE heartbeat only while Codex is thinking, and forwards the first real text delta immediately in the same event-loop turn; the rebuilt EXE is labelled `GUI-r6`.
++- GUI-r6 recognises `SillyTavern Launcher GUI\\data\\sillytavern\\<version>` installations, keeps Node output in UTF-8, and automatically relaunches with a UAC prompt when a selected Program Files target needs write access.
 +- Fixed the GUI **安裝／更新** path: when `plugins/codex-oauth` already exists, both preview and update now automatically use `--force`; the update creates a rollback backup first and the button changes to **更新外掛**. The rebuilt EXE is labelled `GUI-r5`.
 +- The stable `...-GUI.exe` filename now mirrors the newest rebuilt GUI so an older generic EXE is not selected accidentally.
 +- If the stable GUI filename is currently open in Windows, packaging now completes with the new revisioned EXE and a clear notice instead of failing the whole build.
@@ -1116,10 +1305,10 @@ index 0000000..e4117ff
 +- Tracked OpenCode `dev` commit `38e10eb1408feb700021b8e8766fb0ab41bf84e2`.
 diff --git a/plugins/codex-oauth/README.md b/plugins/codex-oauth/README.md
 new file mode 100644
-index 0000000..83d6e3b
+index 0000000..bd50786
 --- /dev/null
 +++ b/plugins/codex-oauth/README.md
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,261 @@
 +# Codex（ChatGPT）OAuth Provider for SillyTavern
 +
 +這個外掛讓 SillyTavern 以 **ChatGPT / Codex OAuth** 連線到 Codex 相容 backend，使用 ChatGPT 訂閱可用的 Codex 額度；設定頁沒有 OpenAI API key、Base URL、cookie 或 token 欄位。
@@ -1150,7 +1339,7 @@ index 0000000..83d6e3b
 +release/Codex-OAuth-SillyTavern-Installer-0.1.0-GUI.exe
 +```
 +
-+雙擊 EXE 後，繁體中文 GUI 會自動掃描使用者家目錄、Desktop、Documents、Downloads、常見安裝位置與本機磁碟第一層資料夾，並將符合 SillyTavern source shape 的資料夾填入「自動找到的路徑」。若有多個結果可直接下拉選擇；名稱正好為 `SillyTavern` 的資料夾會優先選取，因此 `D:\SillyTavern` 會排在同磁碟的開發 checkout 前面。按「重新搜尋」可重新掃描；沒有結果時才使用「瀏覽...」。選定後可先按「預覽變更」檢查，再按「安裝／更新」。GUI 提供建置前端、覆蓋既有 provider、還原、**刪除外掛**與即時紀錄。EXE 已內嵌 provider payload，僅需要系統上可執行 `node.exe`（正常的 SillyTavern 安裝已具備）。
++雙擊 EXE 後，繁體中文 GUI 會自動掃描使用者家目錄、Desktop、Documents、Downloads、常見安裝位置與本機磁碟第一層資料夾，並將符合 SillyTavern source shape 的資料夾填入「自動找到的路徑」。它也會辨識 Windows Launcher 的 `SillyTavern Launcher GUI\data\sillytavern\<version>` 版本資料夾。若有多個結果可直接下拉選擇；名稱正好為 `SillyTavern` 的資料夾會優先選取，因此 `D:\SillyTavern` 會排在同磁碟的開發 checkout 前面。按「重新搜尋」可重新掃描；沒有結果時才使用「瀏覽...」。選定後可先按「預覽變更」檢查，再按「安裝／更新」。GUI 提供建置前端、覆蓋既有 provider、還原、**刪除外掛**與即時紀錄。若目標位在 `Program Files`，GUI 會自動顯示 Windows UAC 提示並以系統管理員權限繼續，Node 日誌會以 UTF-8 顯示。EXE 已內嵌 provider payload，僅需要系統上可執行 `node.exe`（正常的 SillyTavern 安裝已具備）。
 +
 +也可以建立 ZIP 版安裝包：
 +
@@ -1301,7 +1490,7 @@ index 0000000..83d6e3b
 +
 +模型優先順序為 OpenCode metadata、追蹤的相容性規則、fallback models，最後是使用者手動模型 ID。Reasoning Effort 只接受該模型 metadata 宣告的值；未知或不支援的值會回傳明確錯誤。
 +
-+Codex compatibility endpoint 要求 upstream SSE。外掛將其逐個解析成 SillyTavern 原生 Chat Completion SSE delta；當 SillyTavern 要求普通 JSON reply（例如連線測試）時，外掛只在 server-side 聚合該必要 SSE，再回傳一般 Chat Completion response。每個 generation 都有獨立 request ID 和 `AbortController`；Stop 會 abort 該 request 並清理 active-request map。requests 可並行，token refresh 只在同一 user/store 的過期 token 上合併。
++Codex compatibility endpoint 要求 upstream SSE。外掛將其逐個解析成 SillyTavern 原生 Chat Completion SSE delta；思考期間每 100 ms 會送出一個合法的空 delta 保持連線，而第一個真實文字 delta 會在收到的同一個 event-loop turn 直接送到 SillyTavern，不等待 heartbeat 週期。當 SillyTavern 要求普通 JSON reply（例如連線測試）時，外掛只在 server-side 聚合該必要 SSE，再回傳一般 Chat Completion response。每個 generation 都有獨立 request ID 和 `AbortController`；Stop 會 abort 該 request 並清理 active-request map。requests 可並行，token refresh 只在同一 user/store 的過期 token 上合併。
 +
 +## OpenCode compatibility tracking
 +
@@ -1367,6 +1556,8 @@ index 0000000..83d6e3b
 +| 模型或 reasoning 被拒絕 | 重新整理模型；必要時輸入模型 ID，並將 Reasoning Effort 設為 Auto。 |
 +| backend compatibility error | 執行 `npm run upstream:check` 與 `npm run upstream:diff`，依上游變動更新 `server/upstream/`。 |
 +| provider 沒有 streaming | 確認不是舊的 frontend build；重新執行 `npm run build` 再 hard reload 瀏覽器。 |
++| Launcher 找不到或手動選取後出現 `EPERM` / `Program Files` | 使用 GUI-r6 或更新版本；它會掃描 Launcher 的版本資料夾，並在寫入受保護目錄前自動要求 UAC 系統管理員權限。 |
++| 回覆感覺很短 | Provider 不會注入「簡短回答」提示，也不會把 SillyTavern 的 response-length 欄位偽裝成 Codex 後端支援的 max-output 參數；目前追蹤的 OpenCode flow 會保持該參數未設定。請先確認模型、角色卡／system prompt 和 SillyTavern 的 Response Length；若 response 顯示 `length` 或 `incomplete`，再附上不含 prompt、token 的 request lifecycle log。 |
 +
 +## Known limitations
 +
@@ -1831,7 +2022,7 @@ index 0000000..cf48a7f
 +}
 diff --git a/plugins/codex-oauth/scripts/build-gui-installer.js b/plugins/codex-oauth/scripts/build-gui-installer.js
 new file mode 100644
-index 0000000..3c6ccd8
+index 0000000..33d612f
 --- /dev/null
 +++ b/plugins/codex-oauth/scripts/build-gui-installer.js
 @@ -0,0 +1,83 @@
@@ -1847,7 +2038,7 @@ index 0000000..3c6ccd8
 +const packageMetadata = JSON.parse(fs.readFileSync(path.join(pluginDirectory, 'package.json'), 'utf8'));
 +const installerName = `Codex-OAuth-SillyTavern-Installer-${packageMetadata.version}`;
 +const archivePath = path.join(sourceRoot, 'release', `${installerName}.zip`);
-+const guiRevision = 'r5';
++const guiRevision = 'r6';
 +const latestOutputPath = path.join(sourceRoot, 'release', `${installerName}-GUI.exe`);
 +const outputArgumentIndex = process.argv.indexOf('--output');
 +if (outputArgumentIndex >= 0 && !process.argv[outputArgumentIndex + 1]) throw new Error('--output requires an EXE path.');
@@ -2032,10 +2223,10 @@ index 0000000..bb1fb8a
 +if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
 diff --git a/plugins/codex-oauth/scripts/install-into-sillytavern.js b/plugins/codex-oauth/scripts/install-into-sillytavern.js
 new file mode 100644
-index 0000000..b96a9ce
+index 0000000..a133012
 --- /dev/null
 +++ b/plugins/codex-oauth/scripts/install-into-sillytavern.js
-@@ -0,0 +1,596 @@
+@@ -0,0 +1,608 @@
 +import fs from 'node:fs/promises';
 +import path from 'node:path';
 +import process from 'node:process';
@@ -2091,6 +2282,16 @@ index 0000000..b96a9ce
 +    } catch {
 +        return false;
 +    }
++}
++
++function explainTargetWriteFailure(error, targetRoot) {
++    if (['EACCES', 'EPERM'].includes(error?.code)) {
++        return new Error(
++            `目標資料夾沒有寫入權限：${targetRoot}。若 SillyTavern 位於 Program Files，請使用 GUI 安裝器；它會要求 Windows 系統管理員權限後自動繼續。`,
++            { cause: error },
++        );
++    }
++    return error;
 +}
 +
 +async function readText(filePath) {
@@ -2503,9 +2704,9 @@ index 0000000..b96a9ce
 +    if (dryRun) return { ...plan, changedFiles, dryRun: true };
 +
 +    const backupDirectory = path.join(plan.targetRoot, BACKUP_DIRECTORY, new Date().toISOString().replace(/[:.]/g, '-'));
-+    await fs.mkdir(backupDirectory, { recursive: true });
-+    await backupTarget(plan.targetRoot, backupDirectory);
 +    try {
++        await fs.mkdir(backupDirectory, { recursive: true });
++        await backupTarget(plan.targetRoot, backupDirectory);
 +        const destinationPlugin = path.join(plan.targetRoot, 'plugins', PLUGIN_ID);
 +        const frontendOutput = path.join(plan.targetRoot, 'public', 'scripts', 'extensions', 'third-party', PLUGIN_ID);
 +        await removeTargetPath(plan.targetRoot, destinationPlugin);
@@ -2542,7 +2743,8 @@ index 0000000..b96a9ce
 +        }
 +    } catch (error) {
 +        await rollbackInstall({ targetRoot: plan.targetRoot, backupDirectory }).catch(() => {});
-+        throw new Error(`安裝未完成，已自動還原。${error.message}`);
++        const publicError = explainTargetWriteFailure(error, plan.targetRoot);
++        throw new Error(`安裝未完成，已自動還原。${publicError.message}`, { cause: publicError });
 +    }
 +    return { ...plan, backupDirectory, changedFiles, dryRun: false };
 +}
@@ -2560,9 +2762,9 @@ index 0000000..b96a9ce
 +    if (dryRun) return { ...plan, changedFiles, dryRun: true };
 +
 +    const backupDirectory = path.join(plan.targetRoot, BACKUP_DIRECTORY, new Date().toISOString().replace(/[:.]/g, '-'));
-+    await fs.mkdir(backupDirectory, { recursive: true });
-+    await backupTarget(plan.targetRoot, backupDirectory);
 +    try {
++        await fs.mkdir(backupDirectory, { recursive: true });
++        await backupTarget(plan.targetRoot, backupDirectory);
 +        for (const relativePath of [
 +            `plugins/${PLUGIN_ID}`,
 +            'src/chat-completion-provider-registry.js',
@@ -2579,7 +2781,8 @@ index 0000000..b96a9ce
 +        }
 +    } catch (error) {
 +        await rollbackInstall({ targetRoot: plan.targetRoot, backupDirectory }).catch(() => {});
-+        throw new Error(`刪除外掛未完成，已自動還原。${error.message}`);
++        const publicError = explainTargetWriteFailure(error, plan.targetRoot);
++        throw new Error(`刪除外掛未完成，已自動還原。${publicError.message}`, { cause: publicError });
 +    }
 +    return { ...plan, backupDirectory, changedFiles, dryRun: false };
 +}
@@ -3027,10 +3230,10 @@ index 0000000..f84c376
 +}
 diff --git a/plugins/codex-oauth/server/routes.js b/plugins/codex-oauth/server/routes.js
 new file mode 100644
-index 0000000..521f47d
+index 0000000..24782df
 --- /dev/null
 +++ b/plugins/codex-oauth/server/routes.js
-@@ -0,0 +1,309 @@
+@@ -0,0 +1,315 @@
 +import crypto from 'node:crypto';
 +import path from 'node:path';
 +
@@ -3202,14 +3405,16 @@ index 0000000..521f47d
 +                if (streaming) {
 +                    openChatCompletionStream({ response, model: model.id, requestId });
 +                    log.info(`stream opened; waiting for Codex response (id=${requestId})`);
++                    const heartbeatLogEvery = Math.max(1, Math.ceil(10_000 / Math.max(1, Number(streamHeartbeatMs) || DEFAULT_STREAM_HEARTBEAT_MS)));
 +                    stopHeartbeat = startChatCompletionHeartbeat({
 +                        response,
 +                        model: model.id,
 +                        requestId,
 +                        intervalMs: streamHeartbeatMs,
 +                        onHeartbeat: (count) => {
-+                            // Show progress without flooding SillyTavern's server log.
-+                            if (count === 1 || count % 4 === 0) {
++                            // Keep a visible progress trail without logging every
++                            // 100 ms transport heartbeat.
++                            if (count === 1 || count % heartbeatLogEvery === 0) {
 +                                log.info(`stream keepalive sent (id=${requestId}, count=${count})`);
 +                            }
 +                        },
@@ -3238,6 +3443,10 @@ index 0000000..521f47d
 +                    }
 +                    if (!sawTextDelta && type === 'response.output_text.delta') {
 +                        sawTextDelta = true;
++                        // A text delta is forwarded by forwardCodexStream in
++                        // this same event-loop turn; do not wait for the next
++                        // heartbeat boundary before SillyTavern sees it.
++                        stopHeartbeat();
 +                        log.info(`upstream first text delta received (id=${requestId})`);
 +                    }
 +                };
@@ -3342,17 +3551,18 @@ index 0000000..521f47d
 +export { PLUGIN_ID };
 diff --git a/plugins/codex-oauth/server/stream.js b/plugins/codex-oauth/server/stream.js
 new file mode 100644
-index 0000000..fe4bef7
+index 0000000..643114c
 --- /dev/null
 +++ b/plugins/codex-oauth/server/stream.js
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,184 @@
 +import { CodexProviderError } from './upstream/errors.js';
 +import { responseEventFailed, responseEventTextDelta, toChatCompletionChunk } from './upstream/protocol.js';
 +
 +// SillyTavern expects an active Chat Completions SSE response while a reasoning
-+// model is working.  Emit a syntactically valid no-op chunk often enough to
-+// prevent intermediary/proxy idle timeouts without exposing hidden reasoning.
-+export const DEFAULT_STREAM_HEARTBEAT_MS = 8_000;
++// model is working. Emit a syntactically valid no-op chunk every 100 ms until
++// the first visible token arrives. This keeps the connection visibly active
++// without exposing hidden reasoning, while real text deltas bypass the timer.
++export const DEFAULT_STREAM_HEARTBEAT_MS = 100;
 +
 +function parseEvent(block) {
 +    const event = { event: '', data: '' };
@@ -5258,10 +5468,10 @@ index 0000000..2b6a416
 +});
 diff --git a/plugins/codex-oauth/tests/settings-state.test.js b/plugins/codex-oauth/tests/settings-state.test.js
 new file mode 100644
-index 0000000..0816543
+index 0000000..fa90f89
 --- /dev/null
 +++ b/plugins/codex-oauth/tests/settings-state.test.js
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,74 @@
 +import assert from 'node:assert/strict';
 +import fs from 'node:fs/promises';
 +import path from 'node:path';
@@ -5317,6 +5527,18 @@ index 0000000..0816543
 +    assert.match(guiSource, /installButton\.Text = isUpdate \? "更新外掛" : "安裝外掛";/);
 +});
 +
++test('GUI installer finds Launcher-managed versions, preserves UTF-8 logs, and elevates protected installs', async () => {
++    const guiSource = await fs.readFile(path.join(testDirectory, '../../../installer-gui/CodexOAuthGuiInstaller.cs'), 'utf8');
++    assert.match(guiSource, /private static void AddLauncherTargets\(/);
++    assert.match(guiSource, /Path\.Combine\(child, "data", "sillytavern"\)/);
++    assert.match(guiSource, /startInfo\.StandardOutputEncoding = Encoding\.UTF8;/);
++    assert.match(guiSource, /startInfo\.StandardErrorEncoding = Encoding\.UTF8;/);
++    assert.match(guiSource, /RequiresElevation\(target\) && !IsProcessElevated\(\)/);
++    assert.match(guiSource, /startInfo\.Verb = "runas";/);
++    assert.match(guiSource, /BuildElevatedLaunchArguments\(/);
++    assert.match(guiSource, /TryParseElevatedOperation\(/);
++});
++
 +test('GUI build keeps the stable generic EXE path aligned with the newest revision', async () => {
 +    const buildSource = await fs.readFile(path.join(testDirectory, '../scripts/build-gui-installer.js'), 'utf8');
 +    assert.match(buildSource, /const latestOutputPath = path\.join\(sourceRoot, 'release', `\$\{installerName\}-GUI\.exe`\);/);
@@ -5326,10 +5548,10 @@ index 0000000..0816543
 +});
 diff --git a/plugins/codex-oauth/tests/stream-model-error.test.js b/plugins/codex-oauth/tests/stream-model-error.test.js
 new file mode 100644
-index 0000000..a3435ea
+index 0000000..778f6dc
 --- /dev/null
 +++ b/plugins/codex-oauth/tests/stream-model-error.test.js
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,50 @@
 +import assert from 'node:assert/strict';
 +import fs from 'node:fs/promises';
 +import path from 'node:path';
@@ -5338,12 +5560,13 @@ index 0000000..a3435ea
 +
 +import { mapUpstreamHttpError } from '../server/upstream/errors.js';
 +import { assertSupportedReasoning, parseOpenCodeModelMetadata } from '../server/upstream/models.js';
-+import { collectCodexStream, forwardCodexStream, parseSse } from '../server/stream.js';
++import { DEFAULT_STREAM_HEARTBEAT_MS, collectCodexStream, forwardCodexStream, parseSse } from '../server/stream.js';
 +import { FakeResponse, textStream } from './helpers.js';
 +
 +const fixtureDirectory = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
 +
 +test('SSE parser handles split packets and forwards text as native chat-completion chunks', async () => {
++    assert.equal(DEFAULT_STREAM_HEARTBEAT_MS, 100);
 +    const fixture = await fs.readFile(path.join(fixtureDirectory, 'codex-responses.sse'), 'utf8');
 +    const raw = [fixture.slice(0, 37), fixture.slice(37, 116), fixture.slice(116)];
 +    const packets = [];

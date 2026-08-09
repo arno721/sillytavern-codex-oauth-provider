@@ -6,12 +6,13 @@ import { fileURLToPath } from 'node:url';
 
 import { mapUpstreamHttpError } from '../server/upstream/errors.js';
 import { assertSupportedReasoning, parseOpenCodeModelMetadata } from '../server/upstream/models.js';
-import { collectCodexStream, forwardCodexStream, parseSse } from '../server/stream.js';
+import { DEFAULT_STREAM_HEARTBEAT_MS, collectCodexStream, forwardCodexStream, parseSse } from '../server/stream.js';
 import { FakeResponse, textStream } from './helpers.js';
 
 const fixtureDirectory = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
 
 test('SSE parser handles split packets and forwards text as native chat-completion chunks', async () => {
+    assert.equal(DEFAULT_STREAM_HEARTBEAT_MS, 100);
     const fixture = await fs.readFile(path.join(fixtureDirectory, 'codex-responses.sse'), 'utf8');
     const raw = [fixture.slice(0, 37), fixture.slice(37, 116), fixture.slice(116)];
     const packets = [];

@@ -53,6 +53,18 @@ test('GUI installer treats an existing provider as an update and forwards --forc
     assert.match(guiSource, /installButton\.Text = isUpdate \? "更新外掛" : "安裝外掛";/);
 });
 
+test('GUI installer finds Launcher-managed versions, preserves UTF-8 logs, and elevates protected installs', async () => {
+    const guiSource = await fs.readFile(path.join(testDirectory, '../../../installer-gui/CodexOAuthGuiInstaller.cs'), 'utf8');
+    assert.match(guiSource, /private static void AddLauncherTargets\(/);
+    assert.match(guiSource, /Path\.Combine\(child, "data", "sillytavern"\)/);
+    assert.match(guiSource, /startInfo\.StandardOutputEncoding = Encoding\.UTF8;/);
+    assert.match(guiSource, /startInfo\.StandardErrorEncoding = Encoding\.UTF8;/);
+    assert.match(guiSource, /RequiresElevation\(target\) && !IsProcessElevated\(\)/);
+    assert.match(guiSource, /startInfo\.Verb = "runas";/);
+    assert.match(guiSource, /BuildElevatedLaunchArguments\(/);
+    assert.match(guiSource, /TryParseElevatedOperation\(/);
+});
+
 test('GUI build keeps the stable generic EXE path aligned with the newest revision', async () => {
     const buildSource = await fs.readFile(path.join(testDirectory, '../scripts/build-gui-installer.js'), 'utf8');
     assert.match(buildSource, /const latestOutputPath = path\.join\(sourceRoot, 'release', `\$\{installerName\}-GUI\.exe`\);/);

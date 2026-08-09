@@ -2,9 +2,10 @@ import { CodexProviderError } from './upstream/errors.js';
 import { responseEventFailed, responseEventTextDelta, toChatCompletionChunk } from './upstream/protocol.js';
 
 // SillyTavern expects an active Chat Completions SSE response while a reasoning
-// model is working.  Emit a syntactically valid no-op chunk often enough to
-// prevent intermediary/proxy idle timeouts without exposing hidden reasoning.
-export const DEFAULT_STREAM_HEARTBEAT_MS = 8_000;
+// model is working. Emit a syntactically valid no-op chunk every 100 ms until
+// the first visible token arrives. This keeps the connection visibly active
+// without exposing hidden reasoning, while real text deltas bypass the timer.
+export const DEFAULT_STREAM_HEARTBEAT_MS = 100;
 
 function parseEvent(block) {
     const event = { event: '', data: '' };

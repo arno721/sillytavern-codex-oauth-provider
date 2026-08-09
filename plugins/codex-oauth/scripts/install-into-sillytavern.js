@@ -55,6 +55,16 @@ async function exists(filePath) {
     }
 }
 
+function explainTargetWriteFailure(error, targetRoot) {
+    if (['EACCES', 'EPERM'].includes(error?.code)) {
+        return new Error(
+            `目標資料夾沒有寫入權限：${targetRoot}。若 SillyTavern 位於 Program Files，請使用 GUI 安裝器；它會要求 Windows 系統管理員權限後自動繼續。`,
+            { cause: error },
+        );
+    }
+    return error;
+}
+
 async function readText(filePath) {
     return normalizeNewlines(await fs.readFile(filePath, 'utf8'));
 }
@@ -465,9 +475,9 @@ export async function installIntoSillyTavern({ sourceRoot = defaultSourceRoot, t
     if (dryRun) return { ...plan, changedFiles, dryRun: true };
 
     const backupDirectory = path.join(plan.targetRoot, BACKUP_DIRECTORY, new Date().toISOString().replace(/[:.]/g, '-'));
-    await fs.mkdir(backupDirectory, { recursive: true });
-    await backupTarget(plan.targetRoot, backupDirectory);
     try {
+        await fs.mkdir(backupDirectory, { recursive: true });
+        await backupTarget(plan.targetRoot, backupDirectory);
         const destinationPlugin = path.join(plan.targetRoot, 'plugins', PLUGIN_ID);
         const frontendOutput = path.join(plan.targetRoot, 'public', 'scripts', 'extensions', 'third-party', PLUGIN_ID);
         await removeTargetPath(plan.targetRoot, destinationPlugin);
@@ -504,7 +514,8 @@ export async function installIntoSillyTavern({ sourceRoot = defaultSourceRoot, t
         }
     } catch (error) {
         await rollbackInstall({ targetRoot: plan.targetRoot, backupDirectory }).catch(() => {});
-        throw new Error(`安裝未完成，已自動還原。${error.message}`);
+        const publicError = explainTargetWriteFailure(error, plan.targetRoot);
+        throw new Error(`安裝未完成，已自動還原。${publicError.message}`, { cause: publicError });
     }
     return { ...plan, backupDirectory, changedFiles, dryRun: false };
 }
@@ -522,9 +533,9 @@ export async function uninstallFromSillyTavern({ targetRoot, dryRun = false } = 
     if (dryRun) return { ...plan, changedFiles, dryRun: true };
 
     const backupDirectory = path.join(plan.targetRoot, BACKUP_DIRECTORY, new Date().toISOString().replace(/[:.]/g, '-'));
-    await fs.mkdir(backupDirectory, { recursive: true });
-    await backupTarget(plan.targetRoot, backupDirectory);
     try {
+        await fs.mkdir(backupDirectory, { recursive: true });
+        await backupTarget(plan.targetRoot, backupDirectory);
         for (const relativePath of [
             `plugins/${PLUGIN_ID}`,
             'src/chat-completion-provider-registry.js',
@@ -541,7 +552,8 @@ export async function uninstallFromSillyTavern({ targetRoot, dryRun = false } = 
         }
     } catch (error) {
         await rollbackInstall({ targetRoot: plan.targetRoot, backupDirectory }).catch(() => {});
-        throw new Error(`刪除外掛未完成，已自動還原。${error.message}`);
+        const publicError = explainTargetWriteFailure(error, plan.targetRoot);
+        throw new Error(`刪除外掛未完成，已自動還原。${publicError.message}`, { cause: publicError });
     }
     return { ...plan, backupDirectory, changedFiles, dryRun: false };
 }

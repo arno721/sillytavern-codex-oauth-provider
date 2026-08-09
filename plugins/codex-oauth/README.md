@@ -28,7 +28,7 @@ npm run codex-oauth:package:gui
 release/Codex-OAuth-SillyTavern-Installer-0.1.0-GUI.exe
 ```
 
-雙擊 EXE 後，繁體中文 GUI 會自動掃描使用者家目錄、Desktop、Documents、Downloads、常見安裝位置與本機磁碟第一層資料夾，並將符合 SillyTavern source shape 的資料夾填入「自動找到的路徑」。若有多個結果可直接下拉選擇；名稱正好為 `SillyTavern` 的資料夾會優先選取，因此 `D:\SillyTavern` 會排在同磁碟的開發 checkout 前面。按「重新搜尋」可重新掃描；沒有結果時才使用「瀏覽...」。選定後可先按「預覽變更」檢查，再按「安裝／更新」。GUI 提供建置前端、覆蓋既有 provider、還原、**刪除外掛**與即時紀錄。EXE 已內嵌 provider payload，僅需要系統上可執行 `node.exe`（正常的 SillyTavern 安裝已具備）。
+雙擊 EXE 後，繁體中文 GUI 會自動掃描使用者家目錄、Desktop、Documents、Downloads、常見安裝位置與本機磁碟第一層資料夾，並將符合 SillyTavern source shape 的資料夾填入「自動找到的路徑」。它也會辨識 Windows Launcher 的 `SillyTavern Launcher GUI\data\sillytavern\<version>` 版本資料夾。若有多個結果可直接下拉選擇；名稱正好為 `SillyTavern` 的資料夾會優先選取，因此 `D:\SillyTavern` 會排在同磁碟的開發 checkout 前面。按「重新搜尋」可重新掃描；沒有結果時才使用「瀏覽...」。選定後可先按「預覽變更」檢查，再按「安裝／更新」。GUI 提供建置前端、覆蓋既有 provider、還原、**刪除外掛**與即時紀錄。若目標位在 `Program Files`，GUI 會自動顯示 Windows UAC 提示並以系統管理員權限繼續，Node 日誌會以 UTF-8 顯示。EXE 已內嵌 provider payload，僅需要系統上可執行 `node.exe`（正常的 SillyTavern 安裝已具備）。
 
 也可以建立 ZIP 版安裝包：
 
@@ -179,7 +179,7 @@ SillyTavern 仍負責角色卡、世界書、作者註記、prompt manager、con
 
 模型優先順序為 OpenCode metadata、追蹤的相容性規則、fallback models，最後是使用者手動模型 ID。Reasoning Effort 只接受該模型 metadata 宣告的值；未知或不支援的值會回傳明確錯誤。
 
-Codex compatibility endpoint 要求 upstream SSE。外掛將其逐個解析成 SillyTavern 原生 Chat Completion SSE delta；當 SillyTavern 要求普通 JSON reply（例如連線測試）時，外掛只在 server-side 聚合該必要 SSE，再回傳一般 Chat Completion response。每個 generation 都有獨立 request ID 和 `AbortController`；Stop 會 abort 該 request 並清理 active-request map。requests 可並行，token refresh 只在同一 user/store 的過期 token 上合併。
+Codex compatibility endpoint 要求 upstream SSE。外掛將其逐個解析成 SillyTavern 原生 Chat Completion SSE delta；思考期間每 100 ms 會送出一個合法的空 delta 保持連線，而第一個真實文字 delta 會在收到的同一個 event-loop turn 直接送到 SillyTavern，不等待 heartbeat 週期。當 SillyTavern 要求普通 JSON reply（例如連線測試）時，外掛只在 server-side 聚合該必要 SSE，再回傳一般 Chat Completion response。每個 generation 都有獨立 request ID 和 `AbortController`；Stop 會 abort 該 request 並清理 active-request map。requests 可並行，token refresh 只在同一 user/store 的過期 token 上合併。
 
 ## OpenCode compatibility tracking
 
@@ -245,6 +245,8 @@ npm run test:live
 | 模型或 reasoning 被拒絕 | 重新整理模型；必要時輸入模型 ID，並將 Reasoning Effort 設為 Auto。 |
 | backend compatibility error | 執行 `npm run upstream:check` 與 `npm run upstream:diff`，依上游變動更新 `server/upstream/`。 |
 | provider 沒有 streaming | 確認不是舊的 frontend build；重新執行 `npm run build` 再 hard reload 瀏覽器。 |
+| Launcher 找不到或手動選取後出現 `EPERM` / `Program Files` | 使用 GUI-r6 或更新版本；它會掃描 Launcher 的版本資料夾，並在寫入受保護目錄前自動要求 UAC 系統管理員權限。 |
+| 回覆感覺很短 | Provider 不會注入「簡短回答」提示，也不會把 SillyTavern 的 response-length 欄位偽裝成 Codex 後端支援的 max-output 參數；目前追蹤的 OpenCode flow 會保持該參數未設定。請先確認模型、角色卡／system prompt 和 SillyTavern 的 Response Length；若 response 顯示 `length` 或 `incomplete`，再附上不含 prompt、token 的 request lifecycle log。 |
 
 ## Known limitations
 

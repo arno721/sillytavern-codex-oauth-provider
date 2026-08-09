@@ -169,14 +169,16 @@ export function createCodexService({
                 if (streaming) {
                     openChatCompletionStream({ response, model: model.id, requestId });
                     log.info(`stream opened; waiting for Codex response (id=${requestId})`);
+                    const heartbeatLogEvery = Math.max(1, Math.ceil(10_000 / Math.max(1, Number(streamHeartbeatMs) || DEFAULT_STREAM_HEARTBEAT_MS)));
                     stopHeartbeat = startChatCompletionHeartbeat({
                         response,
                         model: model.id,
                         requestId,
                         intervalMs: streamHeartbeatMs,
                         onHeartbeat: (count) => {
-                            // Show progress without flooding SillyTavern's server log.
-                            if (count === 1 || count % 4 === 0) {
+                            // Keep a visible progress trail without logging every
+                            // 100 ms transport heartbeat.
+                            if (count === 1 || count % heartbeatLogEvery === 0) {
                                 log.info(`stream keepalive sent (id=${requestId}, count=${count})`);
                             }
                         },
@@ -205,6 +207,10 @@ export function createCodexService({
                     }
                     if (!sawTextDelta && type === 'response.output_text.delta') {
                         sawTextDelta = true;
+                        // A text delta is forwarded by forwardCodexStream in
+                        // this same event-loop turn; do not wait for the next
+                        // heartbeat boundary before SillyTavern sees it.
+                        stopHeartbeat();
                         log.info(`upstream first text delta received (id=${requestId})`);
                     }
                 };

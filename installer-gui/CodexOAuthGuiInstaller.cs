@@ -5,6 +5,7 @@ using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -17,6 +18,22 @@ namespace CodexOAuthInstallerGui
         Install,
         Rollback,
         Uninstall,
+    }
+
+    internal sealed class PendingOperation
+    {
+        public readonly InstallerOperation Operation;
+        public readonly string Target;
+        public readonly bool Force;
+        public readonly bool NoBuild;
+
+        public PendingOperation(InstallerOperation operation, string target, bool force, bool noBuild)
+        {
+            Operation = operation;
+            Target = target;
+            Force = force;
+            NoBuild = noBuild;
+        }
     }
 
     internal sealed class InstallerForm : Form
@@ -35,6 +52,7 @@ namespace CodexOAuthInstallerGui
         private readonly Button closeButton;
         private readonly RichTextBox logTextBox;
         private readonly Label statusLabel;
+        private readonly PendingOperation pendingOperation;
 
         private string extractionDirectory;
         private string installerScript;
@@ -52,13 +70,15 @@ namespace CodexOAuthInstallerGui
                 return;
             }
 
+            PendingOperation pending;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new InstallerForm());
+            Application.Run(TryParseElevatedOperation(args, out pending) ? new InstallerForm(pending) : new InstallerForm());
         }
 
-        public InstallerForm()
+        public InstallerForm(PendingOperation pendingOperation = null)
         {
+            this.pendingOperation = pendingOperation;
             Text = "Codex（ChatGPT）OAuth 安裝器";
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = new Size(760, 500);
@@ -231,7 +251,20 @@ namespace CodexOAuthInstallerGui
                 AppendLog("已成功解壓內嵌安裝內容。");
                 AppendLog("新安裝會在帳號可用時優先選擇 gpt-5.6-luna。");
                 RefreshInstallMode();
-                FindTargetsAsync();
+                if (this.pendingOperation != null)
+                {
+                    isApplyingDetectedTarget = true;
+                    targetTextBox.Text = this.pendingOperation.Target;
+                    isApplyingDetectedTarget = false;
+                    forceCheckBox.Checked = this.pendingOperation.Force;
+                    buildFrontendCheckBox.Checked = !this.pendingOperation.NoBuild;
+                    AppendLog("已使用系統管理員權限重新啟動，將繼續原本的操作。");
+                    BeginInvoke(new Action(delegate { StartOperation(this.pendingOperation.Operation); }));
+                }
+                else
+                {
+                    FindTargetsAsync();
+                }
             }
             catch (Exception error)
             {
@@ -340,6 +373,16 @@ namespace CodexOAuthInstallerGui
                 return;
             }
 
+            if (operation != InstallerOperation.Preview && RequiresElevation(target) && !IsProcessElevated())
+            {
+                AppendLog("目標位於受保護的系統資料夾；正在要求系統管理員權限以完成安裝。");
+                if (RelaunchElevated(operation, target, forceCheckBox.Checked, !buildFrontendCheckBox.Checked))
+                {
+                    Close();
+                }
+                return;
+            }
+
             if (operation == InstallerOperation.Uninstall)
             {
                 DialogResult confirmation = MessageBox.Show(
@@ -388,6 +431,8 @@ namespace CodexOAuthInstallerGui
             startInfo.CreateNoWindow = true;
             startInfo.RedirectStandardOutput = true;
             startInfo.RedirectStandardError = true;
+            startInfo.StandardOutputEncoding = Encoding.UTF8;
+            startInfo.StandardErrorEncoding = Encoding.UTF8;
 
             try
             {
@@ -561,6 +606,116 @@ namespace CodexOAuthInstallerGui
             return arguments;
         }
 
+        private static List<string> BuildElevatedLaunchArguments(
+            InstallerOperation operation,
+            string target,
+            bool forceRequested,
+            bool noBuild)
+        {
+            var arguments = new List<string>();
+            arguments.Add("--elevated-operation");
+            arguments.Add(operation.ToString());
+            arguments.Add("--target");
+            arguments.Add(target);
+            if (forceRequested) arguments.Add("--force");
+            if (noBuild) arguments.Add("--no-build");
+            return arguments;
+        }
+
+        private static bool TryParseElevatedOperation(string[] args, out PendingOperation pending)
+        {
+            pending = null;
+            if (args == null || args.Length == 0) return false;
+            InstallerOperation operation = InstallerOperation.Install;
+            bool operationProvided = false;
+            string target = null;
+            bool force = false;
+            bool noBuild = false;
+            for (int index = 0; index < args.Length; index++)
+            {
+                string argument = args[index];
+                if (string.Equals(argument, "--elevated-operation", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (++index >= args.Length || !Enum.TryParse(args[index], true, out operation)) return false;
+                    operationProvided = true;
+                }
+                else if (string.Equals(argument, "--target", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (++index >= args.Length) return false;
+                    target = args[index];
+                }
+                else if (string.Equals(argument, "--force", StringComparison.OrdinalIgnoreCase))
+                {
+                    force = true;
+                }
+                else if (string.Equals(argument, "--no-build", StringComparison.OrdinalIgnoreCase))
+                {
+                    noBuild = true;
+                }
+                else
+                {
+                    return false;
+                }
+            }
+            if (!operationProvided || string.IsNullOrWhiteSpace(target)) return false;
+            pending = new PendingOperation(operation, target, force, noBuild);
+            return true;
+        }
+
+        private bool RelaunchElevated(InstallerOperation operation, string target, bool forceRequested, bool noBuild)
+        {
+            try
+            {
+                string executable = Assembly.GetExecutingAssembly().Location;
+                var startInfo = new ProcessStartInfo();
+                startInfo.FileName = executable;
+                startInfo.Arguments = BuildArgumentString(BuildElevatedLaunchArguments(operation, target, forceRequested, noBuild));
+                startInfo.WorkingDirectory = Path.GetDirectoryName(executable);
+                startInfo.UseShellExecute = true;
+                startInfo.Verb = "runas";
+                Process.Start(startInfo);
+                return true;
+            }
+            catch (Exception error)
+            {
+                AppendLog("無法取得系統管理員權限：" + error.Message);
+                AppendLog("請在 Windows 的 UAC 提示中選擇「是」，然後安裝器會自動繼續。");
+                return false;
+            }
+        }
+
+        private static bool IsProcessElevated()
+        {
+            using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+            {
+                var principal = new WindowsPrincipal(identity);
+                return principal.IsInRole(WindowsBuiltInRole.Administrator);
+            }
+        }
+
+        private static bool RequiresElevation(string target)
+        {
+            return IsPathInside(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), target)
+                || IsPathInside(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), target)
+                || IsPathInside(Environment.GetFolderPath(Environment.SpecialFolder.Windows), target);
+        }
+
+        private static bool IsPathInside(string parent, string candidate)
+        {
+            if (string.IsNullOrWhiteSpace(parent) || string.IsNullOrWhiteSpace(candidate)) return false;
+            try
+            {
+                string normalizedParent = Path.GetFullPath(parent).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string normalizedCandidate = Path.GetFullPath(candidate).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (string.Equals(normalizedParent, normalizedCandidate, StringComparison.OrdinalIgnoreCase)) return true;
+                return normalizedCandidate.StartsWith(normalizedParent + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
+        }
+
         private static bool HasInstalledProvider(string target)
         {
             if (string.IsNullOrWhiteSpace(target) || !Directory.Exists(target)) return false;
@@ -594,6 +749,7 @@ namespace CodexOAuthInstallerGui
             {
                 AddSillyTavernTarget(parent, targets, seen);
                 AddDirectChildTargets(parent, targets, seen);
+                AddLauncherTargets(parent, targets, seen);
             }
 
             var driveRoots = new List<string>();
@@ -610,6 +766,7 @@ namespace CodexOAuthInstallerGui
             {
                 AddSillyTavernTarget(root, targets, seen);
                 AddDirectChildTargets(root, targets, seen);
+                AddLauncherTargets(root, targets, seen);
             }
             targets.Sort(CompareSillyTavernTargets);
             return targets;
@@ -662,6 +819,32 @@ namespace CodexOAuthInstallerGui
             try
             {
                 foreach (string child in Directory.GetDirectories(parent)) AddSillyTavernTarget(child, targets, seen);
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+            catch (IOException)
+            {
+            }
+        }
+
+        // The Windows Launcher keeps versioned SillyTavern installations below
+        // "SillyTavern Launcher GUI\\data\\sillytavern\\<version>". A one-level
+        // search of Program Files cannot reach that real server root.
+        private static void AddLauncherTargets(string parent, List<string> targets, HashSet<string> seen)
+        {
+            if (string.IsNullOrEmpty(parent) || !Directory.Exists(parent)) return;
+            try
+            {
+                foreach (string child in Directory.GetDirectories(parent))
+                {
+                    string name = Path.GetFileName(child);
+                    if (name.IndexOf("sillytavern", StringComparison.OrdinalIgnoreCase) < 0
+                        || name.IndexOf("launcher", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    string versionsRoot = Path.Combine(child, "data", "sillytavern");
+                    AddSillyTavernTarget(versionsRoot, targets, seen);
+                    AddDirectChildTargets(versionsRoot, targets, seen);
+                }
             }
             catch (UnauthorizedAccessException)
             {
@@ -761,6 +944,10 @@ namespace CodexOAuthInstallerGui
                 List<string> updateInstall = BuildOperationArguments(InstallerOperation.Install, "C:\\fixture", false, false, true);
                 if (!updatePreview.Contains("--force") || !updatePreview.Contains("--dry-run")) return 1;
                 if (!updateInstall.Contains("--force") || updateInstall.Contains("--dry-run")) return 1;
+                List<string> elevatedArguments = BuildElevatedLaunchArguments(InstallerOperation.Install, "C:\\Program Files\\fixture", true, false);
+                PendingOperation resumed;
+                if (!TryParseElevatedOperation(elevatedArguments.ToArray(), out resumed)) return 1;
+                if (resumed.Operation != InstallerOperation.Install || resumed.Target != "C:\\Program Files\\fixture" || !resumed.Force || resumed.NoBuild) return 1;
                 return 0;
             }
             catch

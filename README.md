@@ -7,9 +7,9 @@ Traditional-Chinese Windows installer and source for a SillyTavern Chat Completi
 ## Download and install
 
 1. Open the repository Releases page.
-2. Download `Codex-OAuth-SillyTavern-Installer-0.1.0-GUI.exe` (the current GUI installer).
+2. Download `Codex-OAuth-SillyTavern-Installer-0.1.0-GUI.exe` (the current GUI-r6 installer).
 3. Run it, choose your SillyTavern root folder (for example `D:\SillyTavern`), then use **Preview** or **Update**.
-4. The GUI detects an existing `plugins/codex-oauth` installation, makes a rollback backup, and updates it automatically.
+4. The GUI detects an existing `plugins/codex-oauth` installation, makes a rollback backup, and updates it automatically. It also detects Launcher-managed `data/sillytavern/<version>` folders and requests UAC elevation automatically for Program Files targets.
 5. Restart SillyTavern and press <kbd>Ctrl</kbd>+<kbd>F5</kbd> in the browser.
 
 All historical GUI builds are attached to their matching GitHub Release tags.
@@ -33,7 +33,7 @@ npm --prefix plugins/codex-oauth install
 npm run verify
 ```
 
-The current installer is written to `release/Codex-OAuth-SillyTavern-Installer-0.1.0-GUI.exe` and the revisioned EXE beside it.
+The current installer is written to `release/Codex-OAuth-SillyTavern-Installer-0.1.0-GUI.exe` and `GUI-r6.exe`. While Codex is thinking, the provider sends a 100 ms no-op SSE heartbeat; real text deltas are forwarded immediately rather than waiting for that interval.
 
 ## Privacy and credential handling
 
