@@ -1,0 +1,23 @@
+﻿{
+  "name": "sillytavern-codex-oauth-provider",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-or-later",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "npm --prefix plugins/codex-oauth run build",
+    "lint": "npm --prefix plugins/codex-oauth run lint",
+    "test": "npm --prefix plugins/codex-oauth test",
+    "verify": "npm run lint && npm test && npm run package:gui",
+    "package:installer": "npm --prefix plugins/codex-oauth run package:installer",
+    "package:gui": "npm --prefix plugins/codex-oauth run package:gui",
+    "codex-oauth:install": "node plugins/codex-oauth/scripts/install-into-sillytavern.js",
+    "codex-oauth:package": "npm --prefix plugins/codex-oauth run package:installer",
+    "codex-oauth:package:gui": "npm --prefix plugins/codex-oauth run package:gui",
+    "upstream:check": "npm --prefix plugins/codex-oauth run upstream:check",
+    "upstream:diff": "npm --prefix plugins/codex-oauth run upstream:diff"
+  }
+}

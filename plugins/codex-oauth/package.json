@@ -1,0 +1,26 @@
+{
+    "name": "@sillytavern/codex-oauth-provider",
+    "version": "0.1.0",
+    "private": true,
+    "type": "module",
+    "main": "server/index.js",
+    "license": "AGPL-3.0-or-later",
+    "engines": {
+        "node": ">=20"
+    },
+    "scripts": {
+        "build": "node scripts/build.js",
+        "install:frontend": "node scripts/build.js",
+        "package:installer": "node scripts/package-installer.js",
+        "package:gui": "node scripts/build-gui-installer.js",
+        "lint": "eslint --no-ignore server scripts frontend tests",
+        "test": "node --test tests/adapter-context-purity.test.js tests/credentials-client.test.js tests/installer.test.js tests/integration.test.js tests/oauth.test.js tests/plugin-load.test.js tests/settings-state.test.js tests/stream-model-error.test.js",
+        "test:live": "node scripts/live-test.js",
+        "upstream:check": "node scripts/check-upstream.js",
+        "upstream:diff": "node scripts/upstream-diff.js"
+    },
+    "devDependencies": {
+        "archiver": "^7.0.1",
+        "eslint": "^8.57.1"
+    }
+}

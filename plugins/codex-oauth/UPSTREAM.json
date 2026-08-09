@@ -1,0 +1,11 @@
+{
+  "repository": "anomalyco/opencode",
+  "branch": "dev",
+  "commit": "38e10eb1408feb700021b8e8766fb0ab41bf84e2",
+  "syncedAt": "2026-08-09T05:25:30.298Z",
+  "files": [
+    "packages/opencode/src/plugin/openai/codex.ts",
+    "packages/core/src/models-dev.ts",
+    "packages/opencode/src/provider/transform.ts"
+  ]
+}

@@ -1,0 +1,22 @@
+# Local credentials and generated/private state
+.env
+.env.*
+*.credentials.enc
+data/
+backups/
+.codex-work-backups/
+node_modules/
+*.log
+
+# Build artifacts are published through GitHub Releases, not committed.
+release/*.exe
+release/*.zip
+release/*SHA256SUMS.txt
+release/*VERIFICATION.txt
+release/Codex-OAuth-SillyTavern-Installer-*/
+public/scripts/extensions/third-party/codex-oauth/
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+.vscode/
