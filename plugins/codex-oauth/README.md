@@ -121,7 +121,7 @@ npm run codex-oauth:install -- --target 'D:\SillyTavern' --uninstall
 4. 重新啟動 SillyTavern。伺服器日誌應顯示正在初始化 `plugins/codex-oauth/server/index.js`。
 5. 開啟 **API Connections**，在 Chat Completion source 選擇 **Codex（ChatGPT）**。
 6. 點擊 **登入 ChatGPT**。系統瀏覽器會開啟 OAuth 登入，成功後回到 `http://localhost:1455/auth/callback`，設定頁會自動更新為「已登入」。
-7. 重新整理模型、選擇模型與實際支援的 Reasoning Effort，然後使用一般的 SillyTavern Connect / Chat 流程。
+7. 重新整理模型、選擇模型、實際支援的 Reasoning Effort、速度模式與日誌等級，然後使用一般的 SillyTavern Connect / Chat 流程。
 
 `localhost:1455` 必須可由本機瀏覽器使用。callback server 只綁定 `127.0.0.1` 與可用時的 `::1`，不會監聽外部網路介面。
 
@@ -132,10 +132,14 @@ npm run codex-oauth:install -- --target 'D:\SillyTavern' --uninstall
 - ChatGPT 登入、登出、狀態與手動 refresh；
 - 動態模型清單、fallback 清單與手動模型 ID；
 - 根據上游 metadata 產生的 Reasoning Effort；
+- 依模型 metadata 啟用的 **標準／Fast** 速度模式；Fast 保持原模型並送出 `service_tier: priority`；
+- **簡略／標準／詳細** 三級安全日誌；
 - 連線測試（僅在使用者點擊時發出 `Reply exactly: OK`）；
 - `Show outgoing prompt structure` 開發者選項。
 
 開發者選項只顯示角色序列、訊息數、粗略 token estimate、metadata 欄位與本外掛加入的可見 prompt token 數；預設不保存或顯示完整 prompt。
+
+模型、手動模型 ID、Reasoning Effort、速度模式、日誌等級與開發者選項保存在 SillyTavern 每位使用者的 `extension_settings.codex_oauth`；重新啟動或重新開啟設定面板時會自動還原。舊版曾寫入 `oai_settings.codex_oauth` 的值會在第一次載入時遷移。OAuth credential 仍只存在 server-side encrypted store，不會進入前端設定。
 
 ## 架構
 
@@ -177,7 +181,7 @@ SillyTavern 仍負責角色卡、世界書、作者註記、prompt manager、con
 
 ## Models、reasoning、streaming 與 Stop
 
-模型優先順序為 OpenCode metadata、追蹤的相容性規則、fallback models，最後是使用者手動模型 ID。Reasoning Effort 只接受該模型 metadata 宣告的值；未知或不支援的值會回傳明確錯誤。
+模型優先順序為 OpenCode metadata、追蹤的相容性規則、fallback models，最後是使用者手動模型 ID。Reasoning Effort 只接受該模型 metadata 宣告的值；未知或不支援的值會回傳明確錯誤。當 metadata 宣告 Fast mode 的 provider body 為 `service_tier: priority` 時，設定面板才會開放 Fast；它切換同一個模型的快速服務層，而不是偷偷換成較小模型。不支援 Fast 的模型會維持標準模式。
 
 Codex compatibility endpoint 要求 upstream SSE。外掛將其逐個解析成 SillyTavern 原生 Chat Completion SSE delta；思考期間每 100 ms 會送出一個合法的空 delta 保持連線，而第一個真實文字 delta 會在收到的同一個 event-loop turn 直接送到 SillyTavern，不等待 heartbeat 週期。當 SillyTavern 要求普通 JSON reply（例如連線測試）時，外掛只在 server-side 聚合該必要 SSE，再回傳一般 Chat Completion response。每個 generation 都有獨立 request ID 和 `AbortController`；Stop 會 abort 該 request 並清理 active-request map。requests 可並行，token refresh 只在同一 user/store 的過期 token 上合併。
 
@@ -225,7 +229,7 @@ npm test
 npm run build
 ```
 
-`npm test` 完全使用 mocks/fixtures，沒有 OAuth browser login，也不會呼叫 ChatGPT/Codex backend 或消耗訂閱額度。覆蓋項目包括 OAuth URL/PKCE/state、token/refresh/account ID、encrypted storage、single-flight/401 retry、headers、adapter context purity、SSE、model metadata、error mapping、plugin registration、settings round-trip、installer dry-run/install/backup/rollback、unauthenticated/login/generation/stream/stop/logout integration。
+`npm test` 完全使用 mocks/fixtures，沒有 OAuth browser login，也不會呼叫 ChatGPT/Codex backend 或消耗訂閱額度。覆蓋項目包括 OAuth URL/PKCE/state、token/refresh/account ID、encrypted storage、single-flight/401 retry、headers、adapter context purity、SSE、Fast service tier、model metadata、error mapping、plugin registration、`extension_settings` restart round-trip、三級安全日誌、installer dry-run/install/backup/rollback、unauthenticated/login/generation/stream/stop/logout integration。
 
 有已登入帳號時，才可由使用者明確選擇執行最短的 live smoke test：
 
@@ -246,6 +250,8 @@ npm run test:live
 | backend compatibility error | 執行 `npm run upstream:check` 與 `npm run upstream:diff`，依上游變動更新 `server/upstream/`。 |
 | provider 沒有 streaming | 確認不是舊的 frontend build；重新執行 `npm run build` 再 hard reload 瀏覽器。 |
 | Launcher 找不到或手動選取後出現 `EPERM` / `Program Files` | 使用 GUI-r6 或更新版本；它會掃描 Launcher 的版本資料夾，並在寫入受保護目錄前自動要求 UAC 系統管理員權限。 |
+| 設定重開後消失 | 使用 GUI-r7 或更新版本，重啟 SillyTavern 後按 Ctrl+F5；設定會保存在 `extension_settings.codex_oauth`。 |
+| Fast 選項不可用 | 先重新整理模型；只有 metadata 宣告 `service_tier: priority` 的模型會啟用 Fast。 |
 | 回覆感覺很短 | Provider 不會注入「簡短回答」提示，也不會把 SillyTavern 的 response-length 欄位偽裝成 Codex 後端支援的 max-output 參數；目前追蹤的 OpenCode flow 會保持該參數未設定。請先確認模型、角色卡／system prompt 和 SillyTavern 的 Response Length；若 response 顯示 `length` 或 `incomplete`，再附上不含 prompt、token 的 request lifecycle log。 |
 
 ## Known limitations
@@ -254,7 +260,7 @@ npm run test:live
 - 目前 capability 明確關閉 tools、image input、temperature/top-p/penalties 與 max output tokens，不會偽裝支援它們。
 - OAuth callback 使用固定的 loopback redirect，電腦上同一時間只能有一個 login flow。
 - 上游模型 availability 和 subscription allowance 均由帳號與 backend 決定；手動模型 ID 不保證帳號可用。
-- logging 只記錄事件、model 和 error code；不記錄 token、authorization code、cookies 或完整 prompt。
+- logging 只記錄事件、model、status、latency 和 error code；不記錄 token、authorization code、cookies 或完整 prompt。簡略只保留開始／完成／錯誤，標準加入主要請求階段，詳細再加入 stream heartbeat 與 upstream transport lifecycle。
 
 ## Attribution
 

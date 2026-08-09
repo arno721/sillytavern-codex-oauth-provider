@@ -73,11 +73,11 @@ export class CodexUpstreamClient {
         return refresh;
     }
 
-    async request({ store, userKey, body, signal, requestId }) {
-        return this.#requestAttempt({ store, userKey, body, signal, requestId, retriedAfter401: false });
+    async request({ store, userKey, body, signal, requestId, logLevel = 'detailed' }) {
+        return this.#requestAttempt({ store, userKey, body, signal, requestId, logLevel, retriedAfter401: false });
     }
 
-    async #requestAttempt({ store, userKey, body, signal, requestId, retriedAfter401 }) {
+    async #requestAttempt({ store, userKey, body, signal, requestId, logLevel, retriedAfter401 }) {
         let credentials = await store.read();
         if (!credentials?.accessToken || !credentials?.refreshToken) {
             throw new CodexProviderError('NOT_AUTHENTICATED', 'Sign in to ChatGPT before generating.', { status: 401 });
@@ -100,14 +100,18 @@ export class CodexUpstreamClient {
                 'session-id': requestId,
             };
             if (credentials.accountId) headers['ChatGPT-Account-Id'] = credentials.accountId;
-            this.logger.info?.(`[codex-oauth] upstream request sent (id=${requestId}, model=${String(body?.model ?? 'unknown')}, stream=${Boolean(body?.stream)}, retry=${retriedAfter401})`);
+            if (logLevel === 'detailed') {
+                this.logger.info?.(`[codex-oauth] upstream request sent (id=${requestId}, model=${String(body?.model ?? 'unknown')}, stream=${Boolean(body?.stream)}, retry=${retriedAfter401})`);
+            }
             response = await this.fetchImpl(CODEX_RESPONSES_ENDPOINT, {
                 method: 'POST',
                 headers,
                 body: JSON.stringify(body),
                 signal: timeout.signal,
             });
-            this.logger.info?.(`[codex-oauth] upstream response headers received (id=${requestId}, status=${response.status}, elapsed=${Math.max(0, this.now() - requestStartedAt)}ms)`);
+            if (logLevel === 'detailed') {
+                this.logger.info?.(`[codex-oauth] upstream response headers received (id=${requestId}, status=${response.status}, elapsed=${Math.max(0, this.now() - requestStartedAt)}ms)`);
+            }
         } catch (error) {
             if (timeout.timedOut()) {
                 throw new CodexProviderError('UPSTREAM_TIMEOUT', 'Codex backend timed out. Try again.', { status: 504, retryable: true, cause: error });
@@ -127,7 +131,7 @@ export class CodexUpstreamClient {
                 // The original 401 body is not relevant after a refresh retry.
             }
             await this.refreshCredentials(store, userKey, { force: true });
-            return this.#requestAttempt({ store, userKey, body, signal, requestId, retriedAfter401: true });
+            return this.#requestAttempt({ store, userKey, body, signal, requestId, logLevel, retriedAfter401: true });
         }
         if (!response.ok) throw await mapUpstreamHttpError(response);
         return response;

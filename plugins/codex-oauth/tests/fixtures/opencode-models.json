@@ -14,6 +14,17 @@
         "limit": {
           "context": 400000,
           "output": 128000
+        },
+        "experimental": {
+          "modes": {
+            "fast": {
+              "provider": {
+                "body": {
+                  "service_tier": "priority"
+                }
+              }
+            }
+          }
         }
       },
       "gpt-5.6": {

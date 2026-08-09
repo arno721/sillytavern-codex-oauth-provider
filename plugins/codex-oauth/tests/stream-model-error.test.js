@@ -5,7 +5,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { mapUpstreamHttpError } from '../server/upstream/errors.js';
-import { assertSupportedReasoning, parseOpenCodeModelMetadata } from '../server/upstream/models.js';
+import { assertSupportedReasoning, assertSupportedSpeedMode, parseOpenCodeModelMetadata } from '../server/upstream/models.js';
 import { DEFAULT_STREAM_HEARTBEAT_MS, collectCodexStream, forwardCodexStream, parseSse } from '../server/stream.js';
 import { FakeResponse, textStream } from './helpers.js';
 
@@ -37,8 +37,12 @@ test('model metadata keeps current OpenCode reasoning options and manual validat
     const models = parseOpenCodeModelMetadata(modelFixture);
     assert.deepEqual(models.map(model => model.id), ['gpt-5.5']);
     assert.deepEqual(models[0].capabilities.reasoningEfforts, ['none', 'low', 'medium', 'high', 'xhigh']);
+    assert.equal(models[0].capabilities.fastMode, true);
+    assert.equal(models[0].capabilities.fastServiceTier, 'priority');
     assert.equal(assertSupportedReasoning(models[0], 'high'), 'high');
+    assert.equal(assertSupportedSpeedMode(models[0], 'fast'), 'priority');
     assert.throws(() => assertSupportedReasoning(models[0], 'ultra'), error => error.code === 'UNSUPPORTED_REASONING');
+    assert.throws(() => assertSupportedSpeedMode({ capabilities: {} }, 'fast'), error => error.code === 'UNSUPPORTED_SPEED_MODE');
 });
 
 test('upstream errors are mapped to user-actionable codes without echoing backend detail', async () => {

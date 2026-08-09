@@ -26,7 +26,7 @@ export function toResponsesInputMessage(message) {
  * payload used by the Codex backend. No instructions, tools, or agent context
  * are inserted here.
  */
-export function toResponsesRequest({ model, messages, stream, reasoningEffort }) {
+export function toResponsesRequest({ model, messages, stream, reasoningEffort, serviceTier }) {
     const body = {
         model,
         input: messages.map(toResponsesInputMessage),
@@ -37,6 +37,7 @@ export function toResponsesRequest({ model, messages, stream, reasoningEffort })
         store: false,
     };
     if (reasoningEffort) body.reasoning = { effort: reasoningEffort };
+    if (serviceTier) body.service_tier = serviceTier;
     return body;
 }
 

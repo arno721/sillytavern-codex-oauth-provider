@@ -9,12 +9,13 @@ export const capabilities = Object.freeze({
 });
 
 /** Stable SillyTavern-to-Codex boundary. */
-export function adaptSillyTavernRequest(body, reasoningEffort) {
+export function adaptSillyTavernRequest(body, { reasoningEffort, serviceTier } = {}) {
     return toResponsesRequest({
         model: body.model,
         messages: body.messages,
         stream: body.stream,
         reasoningEffort,
+        serviceTier,
     });
 }
 

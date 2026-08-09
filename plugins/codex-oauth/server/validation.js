@@ -1,6 +1,8 @@
 import { CodexProviderError } from './upstream/errors.js';
 
 const ROLES = new Set(['system', 'developer', 'user', 'assistant']);
+const SPEED_MODES = new Set(['standard', 'fast']);
+const LOG_LEVELS = new Set(['brief', 'normal', 'detailed']);
 
 function assertContent(content) {
     if (typeof content === 'string') return;
@@ -33,4 +35,20 @@ export function validateGenerateRequest(body) {
 export function requestedReasoningEffort(body) {
     const effort = body?.codex_oauth?.reasoningEffort;
     return typeof effort === 'string' ? effort : undefined;
+}
+
+export function requestedSpeedMode(body) {
+    const value = body?.codex_oauth?.speedMode ?? 'standard';
+    if (typeof value !== 'string' || !SPEED_MODES.has(value)) {
+        throw new CodexProviderError('INVALID_SPEED_MODE', 'Choose Standard or Fast speed mode.', { status: 400 });
+    }
+    return value;
+}
+
+export function requestedLogLevel(body) {
+    const value = body?.codex_oauth?.logLevel ?? 'normal';
+    if (typeof value !== 'string' || !LOG_LEVELS.has(value)) {
+        throw new CodexProviderError('INVALID_LOG_LEVEL', 'Choose Brief, Normal, or Detailed logging.', { status: 400 });
+    }
+    return value;
 }

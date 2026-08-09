@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Provider preferences now persist in SillyTavern's `extension_settings` store, including a one-time migration from the previous transient `oai_settings.codex_oauth` slot. Model, manual model ID, reasoning, speed, log level, and prompt-structure preferences survive restart without storing credentials.
+- Added metadata-gated **Fast** mode. Models that advertise OpenCode models metadata `experimental.modes.fast.provider.body.service_tier: priority` can send `service_tier: priority` without changing the selected model; unsupported models keep Standard mode.
+- Added **Brief**, **Normal**, and **Detailed** server log levels. All modes omit prompt text and credentials; Detailed adds stream, heartbeat, upstream status, first-event, and transport timing entries. The rebuilt EXE is labelled `GUI-r7`.
 - Added a Windows folder-picker installer, portable ZIP packager, source-shape preflight, backup manifest, automatic failure rollback, and explicit rollback command for external SillyTavern checkouts.
 - Added a self-contained Windows WinForms GUI EXE with Browse, Preview, Install / Update, build, force, rollback, and live log controls.
 - GUI installer now automatically discovers supported SillyTavern folders and exposes them in a selectable path list.

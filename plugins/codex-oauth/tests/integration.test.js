@@ -33,7 +33,7 @@ function user() {
     return { directories: { root: '/integration-user' }, profile: { handle: 'integration-user' } };
 }
 
-function generateRequest({ model = 'gpt-5.5', stream = false, content = 'Reply exactly: OK' } = {}) {
+function generateRequest({ model = 'gpt-5.5', stream = false, content = 'Reply exactly: OK', speedMode = 'standard', logLevel = 'normal' } = {}) {
     return new FakeRequest({
         user: user(),
         body: {
@@ -41,7 +41,7 @@ function generateRequest({ model = 'gpt-5.5', stream = false, content = 'Reply e
             model,
             stream,
             messages: [{ role: 'system', content: 'SYSTEM_TEST_123' }, { role: 'user', content }],
-            codex_oauth: { reasoningEffort: 'low' },
+            codex_oauth: { reasoningEffort: 'low', speedMode, logLevel },
         },
     });
 }
@@ -77,10 +77,10 @@ test('service integration covers unauthenticated state, login persistence, norma
     };
     const models = {
         async list() {
-            return [{ id: 'gpt-5.5', capabilities: { reasoningEfforts: ['low'] } }];
+            return [{ id: 'gpt-5.5', capabilities: { reasoningEfforts: ['low'], fastMode: true, fastServiceTier: 'priority' } }];
         },
         async find(id) {
-            return { id, name: id, capabilities: { reasoningEfforts: ['low'] } };
+            return { id, name: id, capabilities: { reasoningEfforts: ['low'], fastMode: true, fastServiceTier: 'priority' } };
         },
     };
     const service = createCodexService({
@@ -117,6 +117,11 @@ test('service integration covers unauthenticated state, login persistence, norma
         { role: 'user', content: 'Reply exactly: OK' },
     ]);
     assert.equal(JSON.stringify(received[0]).toLowerCase().includes('tools'), false);
+
+    const fastResponse = new FakeResponse();
+    await service.generate(generateRequest({ speedMode: 'fast' }), fastResponse);
+    assert.equal(fastResponse.statusCode, 200);
+    assert.equal(received[1].service_tier, 'priority');
 
     const streamedResponse = new FakeResponse();
     await service.generate(generateRequest({ stream: true }), streamedResponse);
@@ -160,7 +165,7 @@ test('stream opens immediately and sends no-op heartbeats while Codex is still t
     };
     const models = {
         async find(id) {
-            return { id, name: id, capabilities: { reasoningEfforts: ['low'] } };
+            return { id, name: id, capabilities: { reasoningEfforts: ['low'], fastMode: true, fastServiceTier: 'priority' } };
         },
     };
     const service = createCodexService({
@@ -173,7 +178,7 @@ test('stream opens immediately and sends no-op heartbeats while Codex is still t
     });
 
     const response = new FakeResponse();
-    const generation = service.generate(generateRequest({ stream: true, model: 'gpt-5.6-luna' }), response);
+    const generation = service.generate(generateRequest({ stream: true, model: 'gpt-5.6-luna', logLevel: 'detailed' }), response);
     await nextTick();
 
     // The client has not resolved yet, but SillyTavern already has a valid SSE
@@ -196,5 +201,54 @@ test('stream opens immediately and sends no-op heartbeats while Codex is still t
     assert.ok(logs.some(message => message.includes('request dispatching upstream')));
     assert.ok(logs.some(message => message.includes('upstream first event received')));
     assert.ok(logs.some(message => message.includes('upstream first text delta received')));
+    await service.shutdown();
+});
+
+test('request log levels provide brief, normal, and detailed output without prompt content', async () => {
+    const memory = createMemoryStoreFactory();
+    memory.records.set('/integration-user', {
+        accessToken: 'access',
+        refreshToken: 'refresh',
+        expiresAt: Date.now() + 3_600_000,
+    });
+    const logs = [];
+    const client = {
+        async request() {
+            return new Response(textStream([
+                'data: {"type":"response.output_text.delta","delta":"OK"}\n\n',
+                'data: {"type":"response.completed"}\n\n',
+            ]), { status: 200 });
+        },
+    };
+    const models = {
+        async find(id) {
+            return { id, name: id, capabilities: { reasoningEfforts: ['low'], fastMode: true, fastServiceTier: 'priority' } };
+        },
+    };
+    const service = createCodexService({
+        credentialStoreFactory: memory.factory,
+        client,
+        models,
+        loginManager: { async shutdown() {} },
+        logger: { info(message) { logs.push(message); }, warn(message) { logs.push(message); } },
+    });
+
+    await service.generate(generateRequest({ logLevel: 'brief', content: 'PRIVATE_BRIEF_PROMPT' }), new FakeResponse());
+    const brief = logs.splice(0).join('\n');
+    assert.match(brief, /request started/);
+    assert.match(brief, /request completed/);
+    assert.doesNotMatch(brief, /dispatching|upstream response|first event|first text delta/);
+
+    await service.generate(generateRequest({ logLevel: 'normal', content: 'PRIVATE_NORMAL_PROMPT' }), new FakeResponse());
+    const normal = logs.splice(0).join('\n');
+    assert.match(normal, /request dispatching upstream/);
+    assert.match(normal, /upstream first text delta received/);
+    assert.doesNotMatch(normal, /upstream response received|upstream first event received/);
+
+    await service.generate(generateRequest({ logLevel: 'detailed', content: 'PRIVATE_DETAILED_PROMPT' }), new FakeResponse());
+    const detailed = logs.splice(0).join('\n');
+    assert.match(detailed, /upstream response received/);
+    assert.match(detailed, /upstream first event received/);
+    assert.doesNotMatch(`${brief}\n${normal}\n${detailed}`, /PRIVATE_(BRIEF|NORMAL|DETAILED)_PROMPT/);
     await service.shutdown();
 });

@@ -10,6 +10,11 @@ function getReasoningEfforts(model) {
     return Array.isArray(effort?.values) ? effort.values.filter(value => typeof value === 'string') : [];
 }
 
+function getFastServiceTier(model) {
+    const tier = model?.experimental?.modes?.fast?.provider?.body?.service_tier;
+    return tier === 'priority' ? tier : null;
+}
+
 /** Mirrors the current OpenCode Codex model compatibility predicate. */
 export function isOpenCodeCodexCompatible(model) {
     const id = String(model?.id ?? '');
@@ -24,18 +29,23 @@ export function parseOpenCodeModelMetadata(payload) {
     const rawModels = Object.values(payload?.openai?.models ?? {});
     return rawModels
         .filter(isOpenCodeCodexCompatible)
-        .map((model) => ({
-            id: String(model.id),
-            name: String(model.name ?? model.id),
-            contextLength: Number.isFinite(model?.limit?.context) ? model.limit.context : null,
-            outputTokenLimit: Number.isFinite(model?.limit?.output) ? model.limit.output : null,
-            capabilities: {
-                ...CODEX_CAPABILITIES,
-                reasoning: Boolean(model.reasoning),
-                reasoningEfforts: getReasoningEfforts(model),
-            },
-            source: 'opencode-models-dev',
-        }))
+        .map((model) => {
+            const fastServiceTier = getFastServiceTier(model);
+            return {
+                id: String(model.id),
+                name: String(model.name ?? model.id),
+                contextLength: Number.isFinite(model?.limit?.context) ? model.limit.context : null,
+                outputTokenLimit: Number.isFinite(model?.limit?.output) ? model.limit.output : null,
+                capabilities: {
+                    ...CODEX_CAPABILITIES,
+                    reasoning: Boolean(model.reasoning),
+                    reasoningEfforts: getReasoningEfforts(model),
+                    fastMode: Boolean(fastServiceTier),
+                    fastServiceTier,
+                },
+                source: 'opencode-models-dev',
+            };
+        })
         .sort((left, right) => left.name.localeCompare(right.name));
 }
 
@@ -44,7 +54,12 @@ function fallbackModels() {
         ...model,
         contextLength: null,
         outputTokenLimit: null,
-        capabilities: { ...CODEX_CAPABILITIES, reasoningEfforts: [] },
+        capabilities: {
+            ...CODEX_CAPABILITIES,
+            reasoningEfforts: [],
+            fastMode: Boolean(model.fastServiceTier),
+            fastServiceTier: model.fastServiceTier ?? null,
+        },
         source: 'opencode-fallback',
     }));
 }
@@ -107,6 +122,20 @@ export class ModelCatalog {
             source: 'manual',
         };
     }
+}
+
+/** @param {object} model @param {string|undefined} speedMode */
+export function assertSupportedSpeedMode(model, speedMode) {
+    const value = String(speedMode ?? 'standard').trim();
+    if (!value || value === 'standard') return undefined;
+    if (value !== 'fast') {
+        throw new CodexProviderError('INVALID_SPEED_MODE', 'Choose Standard or Fast speed mode.', { status: 400 });
+    }
+    const serviceTier = model?.capabilities?.fastServiceTier;
+    if (serviceTier !== 'priority') {
+        throw new CodexProviderError('UNSUPPORTED_SPEED_MODE', 'The selected Codex model does not advertise Fast mode support.', { status: 400 });
+    }
+    return serviceTier;
 }
 
 /** @param {ReturnType<ModelCatalog['find']>} model @param {string|undefined} effort */

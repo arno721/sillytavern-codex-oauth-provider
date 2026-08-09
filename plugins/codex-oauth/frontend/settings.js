@@ -1,7 +1,8 @@
 import { event_types, eventSource, getRequestHeaders, saveSettingsDebounced } from '../../../../script.js';
+import { extension_settings } from '../../../extensions.js';
 import { oai_settings, sendOpenAIRequest } from '../../../openai.js';
 import { registerExternalChatCompletionProvider } from '../../../chat-completion-provider-registry.js';
-import { DEFAULT_PROVIDER_SETTINGS, normalizeProviderSettings, selectPreferredModel } from './state.js';
+import { DEFAULT_PROVIDER_SETTINGS, loadProviderSettings, selectPreferredModel } from './state.js';
 
 const PROVIDER_ID = 'codex-oauth';
 const API = `/api/plugins/${PROVIDER_ID}`;
@@ -9,13 +10,12 @@ let unregisterProvider = null;
 let models = [];
 let statusPoll = null;
 
-function settingsFor(settings = oai_settings) {
-    settings.codex_oauth = normalizeProviderSettings(settings.codex_oauth);
-    return settings.codex_oauth;
+function settingsFor() {
+    return loadProviderSettings(extension_settings, oai_settings.codex_oauth);
 }
 
-function currentModel(settings = oai_settings) {
-    const provider = settingsFor(settings);
+function currentModel() {
+    const provider = settingsFor();
     return provider.manualModel.trim() || provider.model;
 }
 
@@ -74,6 +74,17 @@ function renderReasoningOptions() {
     $('#codex-oauth-reasoning-note').text(efforts.length ? '' : '此模型尚無已確認的 reasoning effort metadata。');
 }
 
+function renderSpeedMode() {
+    const provider = settingsFor();
+    const selected = modelById(currentModel());
+    const supportsFast = selected?.capabilities?.fastMode === true;
+    if (!supportsFast && provider.speedMode === 'fast') provider.speedMode = 'standard';
+    $('#codex-oauth-speed').val(provider.speedMode).prop('disabled', !supportsFast);
+    $('#codex-oauth-speed-note').text(supportsFast
+        ? 'Fast 使用此模型 metadata 宣告的 priority service tier；速度較快，但會增加額度消耗。'
+        : '目前模型沒有宣告 Fast 支援。');
+}
+
 function renderModels() {
     const provider = settingsFor();
     const select = $('#codex-oauth-model');
@@ -87,6 +98,7 @@ function renderModels() {
     }
     select.val(provider.model);
     renderReasoningOptions();
+    renderSpeedMode();
     saveProviderSettings();
 }
 
@@ -134,6 +146,16 @@ function createPanel() {
             <label>手動模型 ID<input id="codex-oauth-manual-model" class="text_pole wide100p" autocomplete="off" placeholder="可選；不在清單中的模型 ID"></label>
             <label>Reasoning Effort<select id="codex-oauth-reasoning" class="text_pole wide100p"></select></label>
             <small id="codex-oauth-reasoning-note"></small>
+            <label>速度模式<select id="codex-oauth-speed" class="text_pole wide100p">
+                <option value="standard">標準</option>
+                <option value="fast">Fast（約 1.5×，較多額度）</option>
+            </select></label>
+            <small id="codex-oauth-speed-note"></small>
+            <label>日誌等級<select id="codex-oauth-log-level" class="text_pole wide100p">
+                <option value="brief">簡略（開始／完成／錯誤）</option>
+                <option value="normal">標準（主要請求階段）</option>
+                <option value="detailed">詳細（串流／心跳／上游傳輸）</option>
+            </select></label>
             <div class="flex-container codex-oauth-actions">
                 <button id="codex-oauth-models" type="button" class="menu_button">重新整理模型</button>
                 <button id="codex-oauth-test" type="button" class="menu_button">測試連線</button>
@@ -182,15 +204,25 @@ function createPanel() {
         provider.manualModel = '';
         $('#codex-oauth-manual-model').val('');
         renderReasoningOptions();
+        renderSpeedMode();
         saveProviderSettings();
     });
     $('#codex-oauth-manual-model').on('input', function () {
         settingsFor().manualModel = String($(this).val() ?? '').trim();
         renderReasoningOptions();
+        renderSpeedMode();
         saveProviderSettings();
     });
     $('#codex-oauth-reasoning').on('change', function () {
         settingsFor().reasoningEffort = String($(this).val() ?? 'auto');
+        saveProviderSettings();
+    });
+    $('#codex-oauth-speed').on('change', function () {
+        settingsFor().speedMode = String($(this).val() ?? 'standard');
+        saveProviderSettings();
+    });
+    $('#codex-oauth-log-level').on('change', function () {
+        settingsFor().logLevel = String($(this).val() ?? 'normal');
         saveProviderSettings();
     });
     $('#codex-oauth-debug').on('change', function () {
@@ -216,8 +248,8 @@ function installProvider() {
         id: PROVIDER_ID,
         capabilities: { tools: false, images: false, temperature: false },
         getModel: currentModel,
-        configureRequest(generateData, { settings }) {
-            const provider = settingsFor(settings);
+        configureRequest(generateData) {
+            const provider = settingsFor();
             delete generateData.temperature;
             delete generateData.top_p;
             delete generateData.frequency_penalty;
@@ -227,6 +259,8 @@ function installProvider() {
             delete generateData.tool_choice;
             generateData.codex_oauth = {
                 reasoningEffort: provider.reasoningEffort === 'auto' ? undefined : provider.reasoningEffort,
+                speedMode: provider.speedMode,
+                logLevel: provider.logLevel,
             };
         },
     });
@@ -242,7 +276,10 @@ export function initCodexOAuthProvider() {
     }
     const provider = settingsFor();
     $('#codex-oauth-manual-model').val(provider.manualModel);
+    $('#codex-oauth-speed').val(provider.speedMode);
+    $('#codex-oauth-log-level').val(provider.logLevel);
     $('#codex-oauth-debug').prop('checked', provider.showPromptStructure);
+    saveProviderSettings();
     eventSource.on(event_types.CHAT_COMPLETION_SETTINGS_READY, promptStructure);
     refreshStatus();
     refreshModels(false);

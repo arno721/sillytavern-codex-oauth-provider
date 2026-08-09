@@ -15,9 +15,9 @@ import { credentialsFromTokenResponse, openSystemBrowser } from './upstream/auth
 import { CodexUpstreamClient } from './upstream/client.js';
 import { CREDENTIAL_FILE_NAME, PLUGIN_ID, UPSTREAM_TRACKING } from './upstream/constants.js';
 import { CodexProviderError, toPublicError } from './upstream/errors.js';
-import { ModelCatalog, assertSupportedReasoning } from './upstream/models.js';
+import { ModelCatalog, assertSupportedReasoning, assertSupportedSpeedMode } from './upstream/models.js';
 import { LoopbackLoginManager } from './upstream/oauth.js';
-import { requestedReasoningEffort, validateGenerateRequest } from './validation.js';
+import { requestedLogLevel, requestedReasoningEffort, requestedSpeedMode, validateGenerateRequest } from './validation.js';
 
 function userContext(request) {
     const root = request?.user?.directories?.root;
@@ -65,6 +65,18 @@ function safeLogger(logger = console) {
     return {
         info(event) { logger.info?.(`[codex-oauth] ${event}`); },
         warn(event) { logger.warn?.(`[codex-oauth] ${event}`); },
+    };
+}
+
+const LOG_LEVEL_RANK = Object.freeze({ brief: 0, normal: 1, detailed: 2 });
+
+function scopedRequestLogger(log, level) {
+    const rank = LOG_LEVEL_RANK[level] ?? LOG_LEVEL_RANK.normal;
+    return {
+        brief(event) { log.info(event); },
+        normal(event) { if (rank >= LOG_LEVEL_RANK.normal) log.info(event); },
+        detailed(event) { if (rank >= LOG_LEVEL_RANK.detailed) log.info(event); },
+        warn(event) { log.warn(event); },
     };
 }
 
@@ -150,25 +162,30 @@ export function createCodexService({
             let stopHeartbeat = () => {};
             let modelId = 'unknown';
             let streaming = false;
+            let requestLog = scopedRequestLogger(log, 'normal');
             const startedAt = now();
             try {
                 validateGenerateRequest(request.body);
+                const logLevel = requestedLogLevel(request.body);
+                requestLog = scopedRequestLogger(log, logLevel);
                 const user = userContext(request);
                 const model = await models.find(request.body.model);
                 modelId = model.id;
                 streaming = Boolean(request.body.stream);
                 const reasoningEffort = assertSupportedReasoning(model, requestedReasoningEffort(request.body));
-                const payload = adaptSillyTavernRequest(request.body, reasoningEffort);
+                const speedMode = requestedSpeedMode(request.body);
+                const serviceTier = assertSupportedSpeedMode(model, speedMode);
+                const payload = adaptSillyTavernRequest(request.body, { reasoningEffort, serviceTier });
                 requestId = crypto.randomUUID();
                 const controller = new AbortController();
                 activeRequests.set(requestId, controller);
                 cleanupAbort = bindAbort(request, response, controller);
                 response.set?.('X-Codex-Request-Id', requestId);
-                log.info(`request accepted (id=${requestId}, model=${model.id}, stream=${streaming})`);
+                requestLog.brief(`request started (id=${requestId}, model=${model.id}, stream=${streaming}, speed=${speedMode}, log=${logLevel})`);
 
                 if (streaming) {
                     openChatCompletionStream({ response, model: model.id, requestId });
-                    log.info(`stream opened; waiting for Codex response (id=${requestId})`);
+                    requestLog.detailed(`stream opened; waiting for Codex response (id=${requestId})`);
                     const heartbeatLogEvery = Math.max(1, Math.ceil(10_000 / Math.max(1, Number(streamHeartbeatMs) || DEFAULT_STREAM_HEARTBEAT_MS)));
                     stopHeartbeat = startChatCompletionHeartbeat({
                         response,
@@ -179,14 +196,14 @@ export function createCodexService({
                             // Keep a visible progress trail without logging every
                             // 100 ms transport heartbeat.
                             if (count === 1 || count % heartbeatLogEvery === 0) {
-                                log.info(`stream keepalive sent (id=${requestId}, count=${count})`);
+                                requestLog.detailed(`stream keepalive sent (id=${requestId}, count=${count})`);
                             }
                         },
                         onWriteFailure: () => controller.abort('SillyTavern stream write failed'),
                     });
                 }
 
-                log.info(`request dispatching upstream (id=${requestId}, model=${model.id})`);
+                requestLog.normal(`request dispatching upstream (id=${requestId}, model=${model.id})`);
 
                 const upstream = await client.request({
                     store: getStore(request),
@@ -194,8 +211,9 @@ export function createCodexService({
                     body: payload,
                     signal: controller.signal,
                     requestId,
+                    logLevel,
                 });
-                log.info(`upstream response received (id=${requestId}, status=${upstream.status ?? 'unknown'})`);
+                requestLog.detailed(`upstream response received (id=${requestId}, status=${upstream.status ?? 'unknown'})`);
 
                 let sawUpstreamEvent = false;
                 let sawTextDelta = false;
@@ -203,7 +221,7 @@ export function createCodexService({
                     const type = String(event?.type ?? 'unknown');
                     if (!sawUpstreamEvent) {
                         sawUpstreamEvent = true;
-                        log.info(`upstream first event received (id=${requestId}, type=${type})`);
+                        requestLog.detailed(`upstream first event received (id=${requestId}, type=${type})`);
                     }
                     if (!sawTextDelta && type === 'response.output_text.delta') {
                         sawTextDelta = true;
@@ -211,7 +229,7 @@ export function createCodexService({
                         // this same event-loop turn; do not wait for the next
                         // heartbeat boundary before SillyTavern sees it.
                         stopHeartbeat();
-                        log.info(`upstream first text delta received (id=${requestId})`);
+                        requestLog.normal(`upstream first text delta received (id=${requestId})`);
                     }
                 };
 
@@ -237,10 +255,10 @@ export function createCodexService({
                         throw new CodexProviderError('INVALID_RESPONSE', 'Codex backend returned an invalid response. Try again.', { status: 502, cause });
                     }
                 }
-                log.info(`request completed (id=${requestId}, model=${model.id}, elapsed=${Math.max(0, now() - startedAt)}ms)`);
+                requestLog.brief(`request completed (id=${requestId}, model=${model.id}, elapsed=${Math.max(0, now() - startedAt)}ms)`);
             } catch (error) {
                 if (error?.code !== 'REQUEST_CANCELLED') {
-                    log.warn(`request failed (id=${requestId ?? 'unassigned'}, model=${modelId}, code=${error?.code ?? 'unknown'}, elapsed=${Math.max(0, now() - startedAt)}ms)`);
+                    requestLog.warn(`request failed (id=${requestId ?? 'unassigned'}, model=${modelId}, code=${error?.code ?? 'unknown'}, elapsed=${Math.max(0, now() - startedAt)}ms)`);
                 }
                 sendError(response, error);
             } finally {

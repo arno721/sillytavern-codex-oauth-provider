@@ -16,7 +16,7 @@ test('adapter preserves the final SillyTavern message roles, order, and content 
         stream: true,
         temperature: 0.9,
         tools: [{ type: 'function', function: { name: 'ignored' } }],
-    }, 'medium');
+    }, { reasoningEffort: 'medium', serviceTier: 'priority' });
 
     assert.deepEqual(payload, {
         model: 'gpt-5.5',
@@ -24,6 +24,7 @@ test('adapter preserves the final SillyTavern message roles, order, and content 
         stream: true,
         store: false,
         reasoning: { effort: 'medium' },
+        service_tier: 'priority',
     });
     const serialized = JSON.stringify(payload).toLowerCase();
     for (const forbidden of ['coding agent', 'bash', 'shell', 'tools', 'agents.md', 'repository', 'working directory', 'mcp', 'skills']) {
