@@ -57,6 +57,27 @@ test('provider settings use SillyTavern extension_settings and migrate the previ
     assert.equal(afterRestart.logLevel, 'detailed');
 });
 
+test('provider frontend defaults to English and preserves Traditional Chinese through SillyTavern i18n', async () => {
+    const frontendDirectory = path.join(testDirectory, '../frontend');
+    const source = await fs.readFile(path.join(frontendDirectory, 'settings.js'), 'utf8');
+    const manifest = JSON.parse(await fs.readFile(path.join(frontendDirectory, 'manifest.json'), 'utf8'));
+
+    assert.equal(manifest.i18n?.['zh-tw'], 'locales/zh-tw.json');
+    assert.match(source, /import \{ t \} from '\.\.\/\.\.\/\.\.\/i18n\.js';/);
+    assert.doesNotMatch(source, /\p{Script=Han}/u);
+
+    const locale = JSON.parse(await fs.readFile(path.join(frontendDirectory, manifest.i18n['zh-tw']), 'utf8'));
+    const attributeKeys = [...source.matchAll(/data-i18n="(?:\[[^\]]+\])?([^"]+)"/g)].map(match => match[1]);
+    const dynamicKeys = [...source.matchAll(/t`([^`]+)`/g)].map(match => match[1]);
+    const translationKeys = [...new Set([...attributeKeys, ...dynamicKeys])];
+
+    assert.ok(translationKeys.length > 0);
+    for (const key of translationKeys) {
+        assert.equal(typeof locale[key], 'string', `missing zh-tw translation: ${key}`);
+        assert.notEqual(locale[key], '', `empty zh-tw translation: ${key}`);
+    }
+});
+
 test('invalid speed and log values normalize to stable defaults without retaining unknown fields', () => {
     assert.deepEqual(normalizeProviderSettings({ speedMode: 'turbo', logLevel: 'everything', token: 'secret' }), DEFAULT_PROVIDER_SETTINGS);
     assert.equal(normalizeProviderSettings({ fastMode: true }).speedMode, 'fast');
