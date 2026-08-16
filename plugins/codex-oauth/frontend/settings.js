@@ -1,5 +1,6 @@
 import { event_types, eventSource, getRequestHeaders, saveSettingsDebounced } from '../../../../script.js';
 import { extension_settings } from '../../../extensions.js';
+import { t } from '../../../i18n.js';
 import { oai_settings, sendOpenAIRequest } from '../../../openai.js';
 import { registerExternalChatCompletionProvider } from '../../../chat-completion-provider-registry.js';
 import { DEFAULT_PROVIDER_SETTINGS, loadProviderSettings, selectPreferredModel } from './state.js';
@@ -38,7 +39,7 @@ async function request(path, body = undefined, method = 'POST') {
 function setStatus(status, error = '') {
     const authenticated = Boolean(status?.authenticated);
     $('#codex-oauth-status').toggleClass('success', authenticated).toggleClass('failure', Boolean(error));
-    $('#codex-oauth-status').text(error || (authenticated ? '● 已登入' : '○ 未登入'));
+    $('#codex-oauth-status').text(error || (authenticated ? `● ${t`Signed in`}` : `○ ${t`Not signed in`}`));
     $('#codex-oauth-login').toggle(!authenticated);
     $('#codex-oauth-logout').toggle(authenticated);
     $('#codex-oauth-refresh-auth').toggle(authenticated);
@@ -65,13 +66,13 @@ function renderReasoningOptions() {
     const selected = modelById(currentModel());
     const efforts = selected?.capabilities?.reasoningEfforts ?? [];
     const select = $('#codex-oauth-reasoning');
-    select.empty().append(new Option('Auto (model default)', 'auto'));
+    select.empty().append(new Option(t`Auto (model default)`, 'auto'));
     for (const effort of efforts) select.append(new Option(effort, effort));
     const supported = efforts.includes(provider.reasoningEffort);
     select.val(supported ? provider.reasoningEffort : 'auto');
     if (!supported) provider.reasoningEffort = 'auto';
     select.prop('disabled', efforts.length === 0);
-    $('#codex-oauth-reasoning-note').text(efforts.length ? '' : '此模型尚無已確認的 reasoning effort metadata。');
+    $('#codex-oauth-reasoning-note').text(efforts.length ? '' : t`No confirmed reasoning-effort metadata is available for this model.`);
 }
 
 function renderSpeedMode() {
@@ -81,8 +82,8 @@ function renderSpeedMode() {
     if (!supportsFast && provider.speedMode === 'fast') provider.speedMode = 'standard';
     $('#codex-oauth-speed').val(provider.speedMode).prop('disabled', !supportsFast);
     $('#codex-oauth-speed-note').text(supportsFast
-        ? 'Fast 使用此模型 metadata 宣告的 priority service tier；速度較快，但會增加額度消耗。'
-        : '目前模型沒有宣告 Fast 支援。');
+        ? t`Fast uses the priority service tier declared by this model; it is quicker but consumes more quota.`
+        : t`This model does not declare Fast-mode support.`);
 }
 
 function renderModels() {
@@ -135,33 +136,33 @@ function createPanel() {
     if ($('#codex-oauth-form').length) return;
     const panel = $(
         `<section id="codex-oauth-form" data-source="${PROVIDER_ID}" class="codex-oauth-panel flex-container flexFlowColumn">
-            <h4>Codex（ChatGPT）</h4>
-            <div id="codex-oauth-status" class="codex-oauth-status">○ 未登入</div>
+            <h4 data-i18n="Codex (ChatGPT)">Codex (ChatGPT)</h4>
+            <div id="codex-oauth-status" class="codex-oauth-status">○ ${t`Not signed in`}</div>
             <div class="flex-container codex-oauth-actions">
-                <button id="codex-oauth-login" type="button" class="menu_button">登入 ChatGPT</button>
-                <button id="codex-oauth-logout" type="button" class="menu_button displayNone">登出</button>
-                <button id="codex-oauth-refresh-auth" type="button" class="menu_button displayNone">重新整理登入</button>
+                <button id="codex-oauth-login" type="button" class="menu_button" data-i18n="Sign in to ChatGPT">Sign in to ChatGPT</button>
+                <button id="codex-oauth-logout" type="button" class="menu_button displayNone" data-i18n="Sign out">Sign out</button>
+                <button id="codex-oauth-refresh-auth" type="button" class="menu_button displayNone" data-i18n="Refresh sign-in">Refresh sign-in</button>
             </div>
-            <label>模型<select id="codex-oauth-model" class="text_pole wide100p"></select></label>
-            <label>手動模型 ID<input id="codex-oauth-manual-model" class="text_pole wide100p" autocomplete="off" placeholder="可選；不在清單中的模型 ID"></label>
-            <label>Reasoning Effort<select id="codex-oauth-reasoning" class="text_pole wide100p"></select></label>
+            <label><span data-i18n="Model">Model</span><select id="codex-oauth-model" class="text_pole wide100p"></select></label>
+            <label><span data-i18n="Manual model ID">Manual model ID</span><input id="codex-oauth-manual-model" class="text_pole wide100p" autocomplete="off" placeholder="Optional model ID not shown in the list" data-i18n="[placeholder]Optional model ID not shown in the list"></label>
+            <label><span data-i18n="Reasoning Effort">Reasoning Effort</span><select id="codex-oauth-reasoning" class="text_pole wide100p"></select></label>
             <small id="codex-oauth-reasoning-note"></small>
-            <label>速度模式<select id="codex-oauth-speed" class="text_pole wide100p">
-                <option value="standard">標準</option>
-                <option value="fast">Fast（約 1.5×，較多額度）</option>
+            <label><span data-i18n="Speed mode">Speed mode</span><select id="codex-oauth-speed" class="text_pole wide100p">
+                <option value="standard" data-i18n="Standard">Standard</option>
+                <option value="fast" data-i18n="Fast (about 1.5x quota usage)">Fast (about 1.5x quota usage)</option>
             </select></label>
             <small id="codex-oauth-speed-note"></small>
-            <label>日誌等級<select id="codex-oauth-log-level" class="text_pole wide100p">
-                <option value="brief">簡略（開始／完成／錯誤）</option>
-                <option value="normal">標準（主要請求階段）</option>
-                <option value="detailed">詳細（串流／心跳／上游傳輸）</option>
+            <label><span data-i18n="Log level">Log level</span><select id="codex-oauth-log-level" class="text_pole wide100p">
+                <option value="brief" data-i18n="Brief (start / completion / errors)">Brief (start / completion / errors)</option>
+                <option value="normal" data-i18n="Normal (major request stages)">Normal (major request stages)</option>
+                <option value="detailed" data-i18n="Detailed (streaming / heartbeat / upstream transport)">Detailed (streaming / heartbeat / upstream transport)</option>
             </select></label>
             <div class="flex-container codex-oauth-actions">
-                <button id="codex-oauth-models" type="button" class="menu_button">重新整理模型</button>
-                <button id="codex-oauth-test" type="button" class="menu_button">測試連線</button>
+                <button id="codex-oauth-models" type="button" class="menu_button" data-i18n="Refresh models">Refresh models</button>
+                <button id="codex-oauth-test" type="button" class="menu_button" data-i18n="Test connection">Test connection</button>
             </div>
-            <label class="checkbox_label"><input id="codex-oauth-debug" type="checkbox"><span>Show outgoing prompt structure</span></label>
-            <small>不加入本機 agent / tool prompt；完整 prompt 預設不會保存或顯示。</small>
+            <label class="checkbox_label"><input id="codex-oauth-debug" type="checkbox"><span data-i18n="Show outgoing prompt structure">Show outgoing prompt structure</span></label>
+            <small data-i18n="No local agent or tool prompt is added. The complete prompt is not stored or shown by default.">No local agent or tool prompt is added. The complete prompt is not stored or shown by default.</small>
             <pre id="codex-oauth-prompt-debug" class="displayNone"></pre>
         </section>`,
     );
@@ -170,7 +171,7 @@ function createPanel() {
     $('#codex-oauth-login').on('click', async () => {
         try {
             await request('/auth/login', {});
-            toastr.info('已開啟系統瀏覽器。完成 ChatGPT 登入後會自動更新狀態。', 'Codex');
+            toastr.info(t`Your browser has opened. The status will update automatically after you finish signing in to ChatGPT.`, 'Codex');
             clearInterval(statusPoll);
             let remaining = 150;
             statusPoll = setInterval(async () => {
@@ -272,7 +273,7 @@ export function initCodexOAuthProvider() {
     installProvider();
     if (!$('#chat_completion_source option[value="codex-oauth"]').length) {
         const sourceGroup = $('#chat_completion_source optgroup').first();
-        (sourceGroup.length ? sourceGroup : $('#chat_completion_source')).append(new Option('Codex（ChatGPT）', PROVIDER_ID));
+        (sourceGroup.length ? sourceGroup : $('#chat_completion_source')).append(new Option(t`Codex (ChatGPT)`, PROVIDER_ID));
     }
     const provider = settingsFor();
     $('#codex-oauth-manual-model').val(provider.manualModel);

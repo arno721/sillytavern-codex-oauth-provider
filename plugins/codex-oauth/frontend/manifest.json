@@ -8,6 +8,9 @@
     "author": "SillyTavern Codex OAuth Provider contributors",
     "version": "0.1.0",
     "homePage": "https://github.com/SillyTavern/SillyTavern",
+    "i18n": {
+        "zh-tw": "locales/zh-tw.json"
+    },
     "hooks": {
         "activate": "init"
     }

@@ -175,6 +175,23 @@ test('installer copies the provider, creates a reversible backup, and leaves cre
     assert.equal(await fs.readFile(path.join(targetRoot, 'public/scripts/extensions/third-party/codex-oauth/old-ui.txt'), 'utf8'), 'old frontend build\n');
 });
 
+test('frontend build includes every localization asset referenced by its manifest', async t => {
+    const targetRoot = await makeTarget(t);
+    await installIntoSillyTavern({ sourceRoot, targetRoot });
+
+    const frontendOutput = path.join(targetRoot, 'public/scripts/extensions/third-party/codex-oauth');
+    const manifest = JSON.parse(await fs.readFile(path.join(frontendOutput, 'manifest.json'), 'utf8'));
+    const localeFiles = [...new Set(Object.values(manifest.i18n ?? {}))];
+
+    assert.ok(localeFiles.length > 0);
+    for (const localeFile of localeFiles) {
+        const localePath = path.join(frontendOutput, localeFile);
+        assert.equal(await pathExists(localePath), true, localeFile);
+        const localeSource = await fs.readFile(localePath, 'utf8');
+        assert.doesNotThrow(() => JSON.parse(localeSource), localeFile);
+    }
+});
+
 test('dry-run makes no target changes and unsupported target source is rejected before backup/write', async t => {
     const targetRoot = await makeTarget(t);
     const dryRun = await installIntoSillyTavern({ sourceRoot, targetRoot, dryRun: true, noBuild: true });

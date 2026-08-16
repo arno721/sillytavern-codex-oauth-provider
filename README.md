@@ -1,6 +1,6 @@
 ﻿# SillyTavern Codex (ChatGPT) OAuth Provider
 
-Traditional-Chinese Windows installer and source for a SillyTavern Chat Completion provider that signs in through ChatGPT/Codex OAuth.
+SillyTavern Chat Completion provider that signs in through ChatGPT/Codex OAuth, with an English-default frontend, Traditional-Chinese localization, and a Traditional-Chinese Windows installer.
 
 > This project uses the Codex ChatGPT authentication/backend compatibility flow. It is not the public OpenAI API and is not an official OpenAI or SillyTavern plugin. Compatibility can change when upstream services change.
 
